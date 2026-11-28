@@ -8,7 +8,13 @@ target_architecture(CMAKE_TARGET_ARCHITECTURES)
 message(STATUS "Target architectures: ${CMAKE_TARGET_ARCHITECTURES}")
 
 find_package (ZLIB REQUIRED)
-find_package (CURL REQUIRED)
+
+option (KCOV_STATIC_BUILD "Build a static binary" OFF)
+mark_as_advanced (KCOV_STATIC_BUILD)
+
+if (NOT KCOV_STATIC_BUILD)
+    find_package (CURL REQUIRED)
+endif (NOT KCOV_STATIC_BUILD)
 
 if (CMAKE_SYSTEM_NAME STREQUAL FreeBSD)
 set (DL_LIBRARY "")
@@ -98,13 +104,12 @@ if (CMAKE_TARGET_ARCHITECTURES STREQUAL "i386" OR CMAKE_TARGET_ARCHITECTURES STR
 endif (CMAKE_TARGET_ARCHITECTURES STREQUAL "i386" OR CMAKE_TARGET_ARCHITECTURES STREQUAL "x86_64")
 
 set (coveralls_SRCS writers/dummy-coveralls-writer.cc)
+set (coveralls_LIBRARIES "")
 
 if (CURL_FOUND)
 	set (coveralls_SRCS writers/coveralls-writer.cc)
+	set (coveralls_LIBRARIES CURL::libcurl)
 endif (CURL_FOUND)
-
-option (KCOV_STATIC_BUILD "Build a static binary" OFF)
-mark_as_advanced (KCOV_STATIC_BUILD)
 
 if (KCOV_STATIC_BUILD)
 	message (STATUS "Building a static binary (no Coveralls support)")
@@ -299,7 +304,6 @@ add_library (kcov_system_lib SHARED engines/system-mode-binary-lib.cc utils.cc s
 set_target_properties(kcov_system_lib PROPERTIES SUFFIX ".so")
 target_link_libraries(kcov_system_lib
     "${DL_LIBRARY}"
-    ${CURL_LIBRARIES}
     ${ZLIB_LIBRARIES}
 )
 
@@ -421,7 +425,7 @@ if (LIBELF_FOUND)
 	target_link_libraries(${KCOV}
 		stdc++
 		${CMAKE_THREAD_LIBS_INIT}
-		CURL::libcurl
+		${coveralls_LIBRARIES}
 		"${INTL_LIBRARY}"
 		${DISASSEMBLER_LIBRARIES}
 		${LIBDW_LIBRARIES}
@@ -442,7 +446,6 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${CMAKE_THREAD_LIBS_INIT}
         "${DL_LIBRARY}"
         "${M_LIBRARY}"
-        CURL::libcurl
         ${ZLIB_LIBRARIES}
 	)
 	install (TARGETS kcov-system-daemon DESTINATION "${KCOV_INSTALL_BINDIR}")
