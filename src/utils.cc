@@ -21,8 +21,6 @@
 #include <algorithm>
 #include <unordered_map>
 
-#include <curl/curl.h>
-
 
 int g_kcov_debug_mask = STATUS_MSG;
 static void* (*mocked_read_callback)(size_t* out_size, const char* path);
@@ -533,24 +531,32 @@ std::string escape_url(const std::string &s)
 	std::vector<std::string> elems = split_string(s, "/");
 	std::string out;
 
-	// Yes, inefficient, but the number of invocations is fairly limited in kcov
-	CURL *curl = curl_easy_init();
 	std::string delim = "";
 
 	for (std::vector<std::string>::iterator it = elems.begin(); it != elems.end(); ++it)
 	{
-		char *p = curl_easy_escape(curl, it->c_str(), 0);
-		std::string cur = *it;
+		std::string cur;
 
-		if (p)
+		for (std::string::iterator c = it->begin(); c != it->end(); ++c)
 		{
-			cur = p;
+			unsigned char ch = *c;
+
+			if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+					ch == '-' || ch == '.' || ch == '_' || ch == '~')
+			{
+				cur += (char)ch;
+			}
+			else
+			{
+				char buf[4];
+
+				snprintf(buf, sizeof(buf), "%%%02X", ch);
+				cur += buf;
+			}
 		}
 		out = out + delim + cur;
 		delim = "/";
-		free(p);
 	}
-	curl_easy_cleanup(curl);
 
 	return out;
 }

@@ -45,6 +45,17 @@ TESTSUITE(utils)
 		ASSERT_TRUE(s == "var kalle=\\'X\\';");
 	}
 
+	TEST(escapeUrl)
+	{
+		ASSERT_TRUE(escape_url("") == "");
+		ASSERT_TRUE(escape_url("abc-XYZ_0.9~") == "abc-XYZ_0.9~");
+		ASSERT_TRUE(escape_url("/usr/lib/libc.so.6") == "/usr/lib/libc.so.6");
+		ASSERT_TRUE(escape_url("a b/c#d") == "a%20b/c%23d");
+		ASSERT_TRUE(escape_url("100%/[x]?y=z&w") == "100%25/%5Bx%5D%3Fy%3Dz%26w");
+		ASSERT_TRUE(escape_url("/a//b") == "/a//b");
+		ASSERT_TRUE(escape_url("caf\xc3\xa9") == "caf%C3%A9");
+	}
+
 	TEST(can_concatenate_directory_and_file_correctly)
 	{
 		std::string empty = "";
