@@ -7,7 +7,7 @@ if [ "${1:-}" = "alpine" ]; then
     BUILD_BASE="3.20"
 elif [ "${1:-}" = "debian" ]; then
     BUILD_OS="debian"
-    BUILD_BASE="bookworm-slim"
+    BUILD_BASE="trixie-slim"
 else
     echo "Usage: docker-build.sh alpine"
     echo "Usage: docker-build.sh debian"

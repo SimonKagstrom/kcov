@@ -40,7 +40,6 @@ RUN set -eux; \
         python3 \
         zlib1g-dev \
         libelf-dev \
-        libstdc++-12-dev \
     ; \
     fi
 
@@ -90,8 +89,8 @@ RUN set -eux; \
     elif [ "${BUILD_OS}" = "debian" ]; then \
     apt-get update; \
     apt-get install -y --no-install-recommends --no-install-suggests \
-        libcurl4 \
-        libdw1 \
+        libcurl4t64 \
+        libdw1t64 \
         zlib1g \
         libbfd-dev \
         # To avoid changing the value of --python-parser
