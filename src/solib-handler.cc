@@ -31,7 +31,7 @@ class SolibHandler : public ISolibHandler, ICollector::IEventTickListener
 {
 public:
 	SolibHandler(IFileParser &parser, ICollector &collector) :
-			m_ldPreloadString(NULL), m_envString(NULL), m_solibFd(-1), m_solibThreadValid(false), m_threadShouldExit(false),
+			m_ldPreloadString(NULL), m_envString(NULL), m_solibFd(-1), m_solibThreadValid(false), m_threadShouldExit(false), m_solibDataReadSemaphore(0),
 			m_parser(&parser), m_hasSetupRelocation(false)
 	{
 		memset(&m_solibThread, 0, sizeof(m_solibThread));
@@ -133,7 +133,7 @@ public:
 		putenv(m_envString);
 
 		m_solibPath = kcov_solib_pipe_path;
-		pthread_create(&m_solibThread, NULL, SolibHandler::threadStatic, (void *) this);
+		m_solibThreadValid = pthread_create(&m_solibThread, NULL, SolibHandler::threadStatic, (void *) this) == 0;
 
 	}
 
@@ -146,7 +146,6 @@ public:
 		uint8_t* buf = buf_.get();
 
 		m_solibFd = ::open(m_solibPath.c_str(), O_RDONLY);
-		m_solibThreadValid = true;
 
 		if (m_solibFd < 0)
 			return;

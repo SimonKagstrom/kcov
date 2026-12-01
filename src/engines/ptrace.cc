@@ -19,6 +19,7 @@
 #include <list>
 #include <mutex>
 #include <vector>
+#include <fstream>
 
 using namespace kcov;
 
@@ -86,6 +87,26 @@ static unsigned long arch_clearBreakpoint(unsigned long addr, unsigned long old_
 #endif
 
 	return val;
+}
+
+static std::string getMappedFile(pid_t pid, unsigned long addr)
+{
+	std::ifstream maps(fmt("/proc/%d/maps", pid));
+	std::string line;
+
+	while (std::getline(maps, line))
+	{
+		unsigned long start, end;
+
+		if (sscanf(line.c_str(), "%lx-%lx", &start, &end) == 2 && addr >= start && addr < end)
+		{
+			size_t pos = line.find('/');
+
+			return pos != std::string::npos ? line.substr(pos) : "";
+		}
+	}
+
+	return "";
 }
 
 class Ptrace : public IEngine
@@ -259,7 +280,7 @@ public:
 					ptrace_sys::skipInstruction(m_activeChild);
 
 				// Wait for solib data if this is the first time
-				if (m_firstBreakpoint && insnFound)
+				if (m_firstBreakpoint && !insnFound && split_path(getMappedFile(m_activeChild, out.addr)).second == "libkcov_sowrapper.so")
 				{
 					blockUntilSolibDataRead();
 					m_firstBreakpoint = false;
