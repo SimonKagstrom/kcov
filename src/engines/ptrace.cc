@@ -428,9 +428,8 @@ private:
 		{
 			int res;
 
-			/* Avoid address randomization */
-			if (!ptrace_sys::disable_aslr())
-				return false;
+			/* Avoid address randomization, if permitted */
+			ptrace_sys::disable_aslr();
 
 			/* And launch the process */
 			res = ptrace_sys::trace_me();
