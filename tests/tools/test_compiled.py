@@ -1,6 +1,11 @@
+import ctypes
 import os
 import platform
+import signal
+import struct
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -126,6 +131,78 @@ class pie_skip_solibs(libkcov.TestCase):
             self.kcov + " --skip-solibs " + self.outbase + "/kcov " + self.binaries + "/pie", False
         )
         assert rv == noKcovRv
+
+        dom = cobertura.parseFile(self.outbase + "/kcov/pie/cobertura.xml")
+        assert cobertura.hitsPerLine(dom, "pie.c", 5) == 1
+
+
+def deny_personality_set():
+    """Return a function that denies personality(2) except for queries, like container runtimes."""
+
+    # (AUDIT_ARCH, __NR_personality)
+    arches = {"x86_64": (0xC000003E, 135), "aarch64": (0xC00000B7, 92)}
+    audit_arch, nr = arches[platform.machine()]
+    errno_eperm = 0x00050000 | 1
+
+    def insn(code, jt, jf, k):
+        return struct.pack("HBBI", code, jt, jf, k)
+
+    prog = b"".join(
+        [
+            insn(0x20, 0, 0, 4),  # ld arch
+            insn(0x15, 0, 6, audit_arch),  # wrong arch: allow
+            insn(0x20, 0, 0, 0),  # ld nr
+            insn(0x15, 0, 4, nr),  # not personality: allow
+            insn(0x20, 0, 0, 16),  # ld args[0] (low word)
+            insn(0x15, 2, 0, 0xFFFFFFFF),  # query: allow
+            insn(0x15, 1, 0, 0),  # PER_LINUX: allow
+            insn(0x06, 0, 0, errno_eperm),  # deny
+            insn(0x06, 0, 0, 0x7FFF0000),  # allow
+        ]
+    )
+    buf = ctypes.create_string_buffer(prog)
+    fprog = struct.pack("HxxxxxxP", len(prog) // 8, ctypes.addressof(buf))
+
+    def install(_keep=buf):
+        libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(38, 1, 0, 0, 0) != 0:  # PR_SET_NO_NEW_PRIVS
+            raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
+        if libc.prctl(22, 2, fprog) != 0:  # PR_SET_SECCOMP, SECCOMP_MODE_FILTER
+            raise OSError(ctypes.get_errno(), "PR_SET_SECCOMP")
+
+    return install
+
+
+class personality_not_permitted(libkcov.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux only")
+    @unittest.skipUnless(platform.machine() in ["x86_64", "aarch64"], "Needs a seccomp arch")
+    def runTest(self):
+        # Refusing ADDR_NO_RANDOMIZE must not stop kcov from running the program.
+        with tempfile.TemporaryFile() as out:
+            proc = subprocess.Popen(
+                [self.kcov, self.outbase + "/kcov", self.binaries + "/pie"],
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                preexec_fn=deny_personality_set(),
+                start_new_session=True,
+            )
+            try:
+                rv = proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                rv = None
+            finally:
+                # A kcov that fails to start the program can leave a stray child behind.
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.wait()
+            out.seek(0)
+            output = out.read()
+
+        assert b"Can't set personality" in output
+        assert b"Can't start/attach" not in output
+        assert rv == 0
 
         dom = cobertura.parseFile(self.outbase + "/kcov/pie/cobertura.xml")
         assert cobertura.hitsPerLine(dom, "pie.c", 5) == 1
