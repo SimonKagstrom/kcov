@@ -145,12 +145,12 @@ public:
 		std::string asan_options;
 
 		if (asan_options_str == nullptr)
-			asan_options = "ASAN_OPTIONS=verify_asan_link_order=0";
+			asan_options = "verify_asan_link_order=0";
 		else
-			asan_options = std::string("ASAN_OPTIONS=") + asan_options_str + ":verify_asan_link_order=0";
+			asan_options = std::string(asan_options_str) + ":verify_asan_link_order=0";
 
 		// Update ASAN_OPTIONS to ignore link order (since kcov preloads a library)
-		putenv(asan_options.data());
+		setenv("ASAN_OPTIONS", asan_options.c_str(), 1);
 		if (pid != 0)
 			res = attachPid(pid);
 		else
