@@ -1,8 +1,16 @@
 import os
+import sys
 import unittest
 
 import libkcov
 from libkcov import cobertura
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux only")
+class solib_fifo(libkcov.TestCase):
+    def runTest(self):
+        rv, output = self.doCmd(self.binaries + "/solib-fifo")
+        self.assertEqual(0, rv, output.decode(errors="replace"))
 
 
 class too_few_arguments(libkcov.TestCase):

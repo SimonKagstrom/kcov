@@ -11,6 +11,7 @@
 
 #define KCOV_MAGIC         0x6b636f76 /* "kcov" */
 #define KCOV_SOLIB_VERSION 3
+#define KCOV_SOLIB_MAX_SIZE (4 * 1024 * 1024)
 
 // Add symbols missing from FreeBSD's elfutils
 #ifndef __ELF_NATIVE_CLASS
@@ -27,25 +28,24 @@
 #define _ElfW_1(e,w,t) e##w##t
 #endif
 
-static uint8_t data_area[4 * 1024 * 1024];
-
 struct phdr_data *phdr_data_new(size_t allocSize)
 {
-	struct phdr_data *p = (struct phdr_data *)data_area;
-
-	if (allocSize > sizeof(data_area))
+	if (allocSize < sizeof(struct phdr_data) || allocSize > KCOV_SOLIB_MAX_SIZE)
+		return NULL;
+	struct phdr_data *p = malloc(allocSize);
+	if (!p)
 		return NULL;
 
+	memset(p, 0, sizeof(*p));
 	p->magic = KCOV_MAGIC;
 	p->version = KCOV_SOLIB_VERSION;
-	p->relocation = 0;
-	p->n_entries = 0;
 
 	return p;
 }
 
 void phdr_data_free(struct phdr_data *p)
 {
+	free(p);
 }
 
 
@@ -92,17 +92,33 @@ void *phdr_data_marshal(struct phdr_data *p, size_t *out_sz)
 	return (void *)p;
 }
 
-struct phdr_data *phdr_data_unmarshal(void *p)
+size_t phdr_data_frame_size(const struct phdr_data *p)
+{
+	if (p->magic != KCOV_MAGIC || p->version != KCOV_SOLIB_VERSION)
+		return 0;
+	if (p->n_entries > (KCOV_SOLIB_MAX_SIZE - sizeof(*p)) / sizeof(p->entries[0]))
+		return 0;
+
+	return sizeof(*p) + p->n_entries * sizeof(p->entries[0]);
+}
+
+struct phdr_data *phdr_data_unmarshal(void *p, size_t size)
 {
 	struct phdr_data *out = (struct phdr_data *)p;
+	if (size < sizeof(*out))
+		return NULL;
 
-	if (out->magic != KCOV_MAGIC)
+	size_t frame_size = phdr_data_frame_size(out);
+	if (!frame_size || frame_size != size)
 		return NULL;
-	if (out->version != KCOV_SOLIB_VERSION)
-		return NULL;
-	// Silly amounts of entries mean broken data
-	if (out->n_entries > 0x10000)
-		return NULL;
+
+	for (uint32_t i = 0; i < out->n_entries; i++)
+	{
+		struct phdr_data_entry *entry = &out->entries[i];
+		if (!memchr(entry->name, '\0', sizeof(entry->name)) ||
+				entry->n_segments > sizeof(entry->segments) / sizeof(entry->segments[0]))
+			return NULL;
+	}
 
 	return out;
 }
