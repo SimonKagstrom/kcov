@@ -34,6 +34,13 @@ Fedora / Centos / RHEL
 ----------------------
 Install elfutils-libelf-devel libcurl-devel binutils-devel elfutils-devel
 
+SLES / openSUSE
+---------------
+
+```sh
+zypper install binutils-devel gcc gcc-c++ make cmake libopenssl-devel libcurl-devel libelf-devel libstdc++-devel zlib-devel libdw-devel
+```
+
 Mac OS
 --------
 Install dependencies:
