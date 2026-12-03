@@ -4,6 +4,8 @@
 
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -15,10 +17,19 @@
 
 #include <phdr_data.h>
 
-static struct phdr_data *phdr_data;
+struct phdr_snapshot
+{
+	struct phdr_data *data;
+	size_t max_entries;
+};
 
 static int phdrCallback(struct dl_phdr_info *info, size_t size, void *data)
 {
+	struct phdr_snapshot *snapshot = data;
+	struct phdr_data *phdr_data = snapshot->data;
+	if (phdr_data->n_entries == snapshot->max_entries)
+		return 1;
+
 	// the first entry is used to determine the executable's "base address"
 	// (which is actually the relocation for PIE)
 	if (phdr_data->n_entries == 0)
@@ -42,46 +53,62 @@ static int phdrSizeCallback(struct dl_phdr_info *info, size_t size, void *data)
 
 static void parse_solibs(void)
 {
-	char *kcov_solib_path;
-	void *p;
-	ssize_t written;
-	size_t allocSize;
-	size_t sz;
-	int fd;
-
-	kcov_solib_path = getenv("KCOV_SOLIB_PATH");
+	char *kcov_solib_path = getenv("KCOV_SOLIB_PATH");
 	if (!kcov_solib_path)
 		return;
 
-	allocSize = sizeof(struct phdr_data);
-	dl_iterate_phdr(phdrSizeCallback, &allocSize);
-
-	phdr_data = phdr_data_new(allocSize);
-	if (!phdr_data)
-	{
-		fprintf(stderr, "kcov-solib: Can't allocate %zu bytes\n", allocSize);
-		return;
-	}
-
-
-	dl_iterate_phdr(phdrCallback, NULL);
-
-	p = phdr_data_marshal(phdr_data, &sz);
-
-	fd = open(kcov_solib_path, O_WRONLY);
+	int fd = open(kcov_solib_path, O_WRONLY | O_CLOEXEC);
 	if (fd < 0)
 	{
 		fprintf(stderr, "kcov-solib: Can't open %s\n", kcov_solib_path);
 		return;
 	}
-	written = write(fd, p, sz);
 
-	if (written != sz)
-		fprintf(stderr, "kcov-solib: Can't write to solib FIFO (%zu)\n", written);
+	size_t allocSize = sizeof(struct phdr_data);
+	dl_iterate_phdr(phdrSizeCallback, &allocSize);
 
-	phdr_data_free(p);
+	struct phdr_data *phdr_data = phdr_data_new(allocSize);
+	if (!phdr_data)
+	{
+		fprintf(stderr, "kcov-solib: Can't allocate %zu bytes\n", allocSize);
+		close(fd);
+		return;
+	}
+
+	struct phdr_snapshot snapshot = {
+		phdr_data, (allocSize - sizeof(*phdr_data)) / sizeof(phdr_data->entries[0])
+	};
+	dl_iterate_phdr(phdrCallback, &snapshot);
+
+	int locked;
+	do
+	{
+		locked = flock(fd, LOCK_EX);
+	} while (locked < 0 && errno == EINTR);
+	if (locked < 0)
+	{
+		fprintf(stderr, "kcov-solib: Can't lock %s\n", kcov_solib_path);
+		close(fd);
+		phdr_data_free(phdr_data);
+		return;
+	}
+	size_t sz;
+	const uint8_t *p = phdr_data_marshal(phdr_data, &sz);
+	for (size_t offset = 0; offset < sz;)
+	{
+		ssize_t written = write(fd, p + offset, sz - offset);
+		if (written < 0 && errno == EINTR)
+			continue;
+		if (written <= 0)
+		{
+			fprintf(stderr, "kcov-solib: Can't write to solib FIFO\n");
+			break;
+		}
+		offset += written;
+	}
 
 	close(fd);
+	phdr_data_free(phdr_data);
 }
 
 static void force_breakpoint(void)

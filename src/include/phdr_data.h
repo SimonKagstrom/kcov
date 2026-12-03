@@ -43,7 +43,8 @@ void *phdr_data_marshal(struct phdr_data *p, size_t *out_sz);
 
 void phdr_data_free(struct phdr_data *p);
 
-struct phdr_data *phdr_data_unmarshal(void *p);
+size_t phdr_data_frame_size(const struct phdr_data *p);
+struct phdr_data *phdr_data_unmarshal(void *p, size_t size);
 
 #ifdef __cplusplus
 }

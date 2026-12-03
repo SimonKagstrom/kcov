@@ -183,6 +183,21 @@ if (NOT(CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
     endif()
 endif (NOT(CMAKE_SYSTEM_NAME STREQUAL "Darwin"))
 
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(solib-fifo
+        solib-fifo.cc
+        ../src/capabilities.cc
+        ../src/configuration.cc
+        ../src/parser-manager.cc
+        ../src/solib-handler.cc
+        ../src/solib-parser/phdr_data.c
+        ../src/utils.cc)
+    target_link_libraries(solib-fifo Threads::Threads ${ZLIB_LIBRARIES})
+    enable_testing()
+    add_test(NAME solib-fifo COMMAND solib-fifo)
+    set_tests_properties(solib-fifo PROPERTIES TIMEOUT 15)
+endif()
+
 add_custom_target(tests-stripped ALL
     COMMAND "${CMAKE_STRIP}" -o tests-stripped main-tests
     DEPENDS main-tests)
