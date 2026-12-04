@@ -200,7 +200,7 @@ class personality_not_permitted(libkcov.TestCase):
             out.seek(0)
             output = out.read()
 
-        assert b"Can't set personality" in output
+        assert b"Can't disable address space randomization" in output
         assert b"Can't start/attach" not in output
         assert rv == 0
 
