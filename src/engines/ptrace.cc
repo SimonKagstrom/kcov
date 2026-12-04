@@ -428,7 +428,10 @@ private:
 		{
 			int res;
 
-			/* Avoid address randomization, if permitted */
+			/*
+			 * Avoid address randomization.
+			 * This is best-effort since sandboxes such as container seccomp profiles can refuse it.
+			 */
 			ptrace_sys::disable_aslr();
 
 			/* And launch the process */

@@ -205,7 +205,7 @@ bool ptrace_sys::disable_aslr(void)
 	persona |= 0x0040000; /* ADDR_NO_RANDOMIZE */
 	if (personality(persona) < 0)
 	{
-		perror("Can't set personality");
+		warning("Can't disable address space randomization: %s", strerror(errno));
 		return false;
 	}
 	return true;
