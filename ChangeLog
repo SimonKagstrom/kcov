@@ -1,3 +1,54 @@
+Kcov (44):
+	* Lots of bash fixes (Mattéo Rossillol‑‑Laruelle, Jack Rann, Eljees,
+	  Heinz Wiesinger, Ferdinando Ametrano, exogy)
+
+	* Handle Python via execvp (Jack Rann)
+
+	* Update build instructions and include SuSE (KlfJoat, Avinesh Kumar)
+
+	* Add basic support for SPARC64 and fix 32-bit PowerPC build (John Paul
+	  Adrian Glaubitz)
+
+	* coveralls: Add file browsing and git integration (Matheus Souza)
+
+	* coveralls: Use the curl mime API and silence git errors (Mischan
+	  Toosarani-Hausberger)
+
+	* Issue #521: Only require libcurl for the Coveralls writer (Martin Kuntz
+	  Jacobsen)
+
+	* cobertura-writer: Report zero branches in the coverage tag (Ferdinando
+	  Ametrano)
+
+	* Issue #520: Warn and continue if ASLR cannot be disabled (George
+	  Dietrich, TrapsterDK)
+
+	* Issue #328, #505, #506: Relocate PIEs when skipping solibs, restore CPU
+	  affinity on exec and speed up solib handling (George Dietrich)
+
+	* Fix solib FIFO framing and ASAN_OPTIONS lifetime (Weroxin)
+
+	* Preserve signal exit code and avoid crashing children that exec
+	  early (J-P Nurmi)
+
+	* utils: Optimize get_real_path() (J-P Nurmi)
+
+	* Issue #497: MacOS: Widen getAligned to 64-bit in the mach engine (Paulo
+	  Duarte)
+
+	* Issue #485: MacOS: Fix DWARF5 support in the macho-parser
+
+	* Issue #475: cmake: Find dwarfutils for recent Homebrews
+
+	* license: Move to SPDX expressions (Dridi Boukelmoune)
+
+	* docker/ci: Build Debian image on trixie, add Alpine builds and fix
+	  MacOS/AMD64 CI (George Dietrich)
+
+	* (This changelog update: Claude, after I grew tired of the manual changes...)
+
+    -- Simon Kagstrom <simon.kagstrom@gmail.com>, Thu Dec 10 07:52:11 CET 2026
+
 Kcov (43):
 	* docker: Build for multiple architectures with modern debian +
 	  alpine Linux (William Desportes)
