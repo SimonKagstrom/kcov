@@ -196,6 +196,7 @@ set (${KCOV}_SRCS
     configuration.cc
     engine-factory.cc
     engines/bash-engine.cc
+    engines/bash-syntax-parser.cc
     engines/system-mode-engine.cc
     engines/system-mode-file-format.cc
     engines/python-engine.cc
@@ -266,6 +267,8 @@ set (KCOV_SYSTEM_MODE_SRCS
 	system-mode/registration.cc
     utils.cc
 )
+
+include (BashLineParser)
 
 set (KCOV_LIBRARY_PREFIX "/tmp")
 
@@ -378,6 +381,17 @@ add_custom_command(
 )
 
 add_custom_command(
+    OUTPUT bash-line-parser.cc
+    COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/bin-to-c-source.py"
+            "${KCOV_BASH_LINE_PARSER}"
+            bash_line_parser
+        > bash-line-parser.cc
+    DEPENDS
+        "${KCOV_BASH_LINE_PARSER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/bin-to-c-source.py"
+)
+
+add_custom_command(
     OUTPUT html-data-files.cc
     COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/bin-to-c-source.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/../data/bcov.css" css_text
@@ -420,7 +434,7 @@ if (SPECIFY_RPATH)
 endif (SPECIFY_RPATH)
 
 if (LIBELF_FOUND)
-	add_executable (${KCOV} ${${KCOV}_SRCS} ${SOLIB_generated} bash-redirector-library.cc bash-cloexec-library.cc python-helper.cc bash-helper.cc kcov-system-library.cc html-data-files.cc version.c)
+	add_executable (${KCOV} ${${KCOV}_SRCS} ${SOLIB_generated} bash-redirector-library.cc bash-cloexec-library.cc python-helper.cc bash-helper.cc bash-line-parser.cc kcov-system-library.cc html-data-files.cc version.c)
 
 	target_link_libraries(${KCOV}
 		stdc++

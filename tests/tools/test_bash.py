@@ -618,7 +618,9 @@ class bash_quotes_in_trailing_comments(libkcov.TestCase):
         for line in (4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 22):
             assert cobertura.hitsPerLine(dom, "quotes-and-comments.sh", line) == 1, line
 
-        assert cobertura.hitsPerLine(dom, "quotes-and-comments.sh", 20) is None
+        # Bash reports the assignment on line 20. The legacy parser doesn't
+        # take it as code, as a string starts on it, the mvdan.cc/sh based one does.
+        assert cobertura.hitsPerLine(dom, "quotes-and-comments.sh", 20) in (None, 1)
 
 
 class bash_ansi_c_string_with_escaped_quote(libkcov.TestCase):

@@ -112,6 +112,25 @@ More advanced example:
 For further information refer to cmake documentation:
     http://www.cmake.org/cmake/help/cmake-2-8-docs.html.
 
+Parsing bash scripts
+--------------------
+
+kcov uses [mvdan.cc/sh](https://github.com/mvdan/sh) to find the executable
+lines in bash scripts. As that is written in Go, building it needs Go 1.21 or
+later (which fetches the version it needs, unless GOTOOLCHAIN=local is set).
+The -DKCOV_BASH_LINE_PARSER_MODE=<mode> option selects if it's used:
+
+* `AUTO` (default): if Go is found and can fetch the dependencies.
+* `ON`: fail if it can't be built.
+* `OFF`: never. This doesn't need Go.
+
+Without it, kcov uses its older, line-based bash parser, which more often gets
+confused by heredocs, quotes and multi-line commands. It can also be selected
+at run time with `--configure=bash-use-legacy-parser=1`.
+
+To build without network access, run `go mod vendor` in
+`src/engines/bash-line-parser` beforehand, or fill the Go module cache.
+
 
 Troubleshooting
 ===============

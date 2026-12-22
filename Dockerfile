@@ -14,6 +14,7 @@ RUN set -eux; \
         build-base \
         cmake \
         git \
+        go \
         curl-dev \
         curl-static \
         libdw \
@@ -30,7 +31,9 @@ RUN set -eux; \
         binutils-dev \
         build-essential \
         cmake \
+        ca-certificates \
         git \
+        golang-go \
         libcurl4-openssl-dev \
         libdw-dev \
         # Alpine: bundled in binutils-dev

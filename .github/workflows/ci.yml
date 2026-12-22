@@ -63,7 +63,7 @@ jobs:
       - name: Prepare
         run: |
           chmod u+x .github/workflows/osx-build.sh .github/workflows/ci-run-tests.sh
-          brew install zlib bash pkgconfig openssl@3 dwarfutils
+          brew install go zlib bash pkgconfig openssl@3 dwarfutils
 
       - name: Build for OSX
         run: |
@@ -83,7 +83,7 @@ jobs:
       uses: vmactions/freebsd-vm@v1
       with:
         usesh: true
-        prepare: pkg install -y binutils cmake elfutils python bash git python2
+        prepare: pkg install -y binutils cmake elfutils python bash git go python2
         run: |
           chmod u+x .github/workflows/freebsd-build.sh .github/workflows/ci-run-tests.sh
           .github/workflows/freebsd-build.sh x86_64
@@ -117,6 +117,7 @@ jobs:
             build-base \
             cmake \
             git \
+            go \
             curl-dev \
             curl-static \
             libdw \

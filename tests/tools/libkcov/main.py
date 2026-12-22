@@ -116,6 +116,7 @@ def addTests(config, args, patterns):
     if not args.no_ptrace:
         test_loader.add_tests_from_module("test_accumulate")
     test_loader.add_tests_from_module("test_bash")
+    test_loader.add_tests_from_module("test_bash_syntax")
     test_loader.add_tests_from_module("test_filter")
     if not args.no_ptrace:
         test_loader.add_tests_from_module("test_python")
