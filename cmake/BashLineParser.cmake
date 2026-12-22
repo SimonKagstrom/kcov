@@ -12,10 +12,18 @@
 # itself, a newer Go toolchain. To build offline, fill the Go module cache or
 # run "go mod vendor" in src/engines/bash-line-parser beforehand.
 #
+# KCOV_BASH_LINE_PARSER_PREBUILT can be set to an already built helper, e.g., if
+# Go isn't available for the target. It can be cross-compiled anywhere, with
+#
+#   CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build -o <file> .
+#
+# in src/engines/bash-line-parser. The mode is then ignored, unless it's OFF.
+#
 # Sets KCOV_BASH_LINE_PARSER to the file to embed, which is empty without it.
 
 set (KCOV_BASH_LINE_PARSER_MODE "AUTO" CACHE STRING "Parse bash scripts with mvdan.cc/sh (needs Go): AUTO, ON or OFF")
 set_property (CACHE KCOV_BASH_LINE_PARSER_MODE PROPERTY STRINGS AUTO ON OFF)
+set (KCOV_BASH_LINE_PARSER_PREBUILT "" CACHE FILEPATH "Use this already built bash parser helper instead of building it")
 
 string (TOUPPER "${KCOV_BASH_LINE_PARSER_MODE}" _blp_mode)
 if (NOT _blp_mode MATCHES "^(AUTO|ON|OFF)$")
@@ -32,13 +40,24 @@ if (NOT DEFINED ENV{GOTOOLCHAIN})
 	list (APPEND _blp_env GOTOOLCHAIN=auto)
 endif ()
 
-if (NOT _blp_mode STREQUAL "OFF")
+if (_blp_mode STREQUAL "OFF")
+	# Nothing to build
+elseif (KCOV_BASH_LINE_PARSER_PREBUILT)
+	# Catch one for another architecture
+	if (NOT CMAKE_CROSSCOMPILING)
+		execute_process (COMMAND "${KCOV_BASH_LINE_PARSER_PREBUILT}"
+			RESULT_VARIABLE _blp_result OUTPUT_QUIET ERROR_VARIABLE _blp_stderr)
+		if (NOT _blp_stderr MATCHES "^Usage: bash-line-parser")
+			message (FATAL_ERROR "Can't run the bash parser ${KCOV_BASH_LINE_PARSER_PREBUILT}: ${_blp_result}")
+		endif ()
+	endif ()
+else ()
 	find_program (GO_EXECUTABLE NAMES go)
 	if (NOT GO_EXECUTABLE)
 		set (_blp_error "Go wasn't found")
 	else ()
 		# Fetches what's missing, and fails if it can't or if Go is too old
-		execute_process (COMMAND "${CMAKE_COMMAND}" -E env ${_blp_env} "${GO_EXECUTABLE}" list -deps .
+		execute_process (COMMAND "${CMAKE_COMMAND}" -E env ${_blp_env} "${GO_EXECUTABLE}" list -buildvcs=false -deps .
 			WORKING_DIRECTORY "${_blp_dir}"
 			RESULT_VARIABLE _blp_result OUTPUT_QUIET ERROR_VARIABLE _blp_stderr)
 		if (NOT _blp_result EQUAL 0)
@@ -55,6 +74,9 @@ if (_blp_mode STREQUAL "OFF" OR _blp_error)
 	message (STATUS "Not using mvdan.cc/sh, bash scripts are parsed with the built-in parser ${_blp_error}")
 	set (KCOV_BASH_LINE_PARSER "${CMAKE_CURRENT_BINARY_DIR}/no-bash-line-parser")
 	file (WRITE "${KCOV_BASH_LINE_PARSER}" "")
+elseif (KCOV_BASH_LINE_PARSER_PREBUILT)
+	message (STATUS "Parsing bash scripts with mvdan.cc/sh, using ${KCOV_BASH_LINE_PARSER_PREBUILT}")
+	get_filename_component (KCOV_BASH_LINE_PARSER "${KCOV_BASH_LINE_PARSER_PREBUILT}" ABSOLUTE)
 else ()
 	message (STATUS "Parsing bash scripts with mvdan.cc/sh")
 	set (KCOV_BASH_LINE_PARSER "${CMAKE_CURRENT_BINARY_DIR}/bash-line-parser")

@@ -17,21 +17,25 @@ run () {
     EXTRA_PACKAGES="g++-multilib"
   fi
 
+  # The bash parser needs a recent Go, so the workflow builds it beforehand for
+  # the architectures with images where that's not available
+  BASH_PARSER_OPTION="-DKCOV_BASH_LINE_PARSER_MODE=ON"
+  if [ -e bash-line-parser.prebuilt ]; then
+    BASH_PARSER_OPTION="-DKCOV_BASH_LINE_PARSER_PREBUILT=$PWD/bash-line-parser.prebuilt"
+  else
+    EXTRA_PACKAGES="$EXTRA_PACKAGES golang-go"
+  fi
+
   apt-get update
   apt-mark hold php* google* libobjc* libpq* postgresql* python3-httplib2 samba* >/dev/null
   apt-get upgrade -y
-  apt-get install -y binutils-dev libcurl4-openssl-dev libdw-dev libiberty-dev gcc g++ make cmake libssl-dev git golang-go python3 $EXTRA_PACKAGES
+  apt-get install -y binutils-dev libcurl4-openssl-dev libdw-dev libiberty-dev gcc g++ make cmake libssl-dev git python3 $EXTRA_PACKAGES
 
   export PATH="${PATH}:${HOME}/kcov/bin"
   mkdir build build-tests
 
   cd build
-  # The Go version of the images for the other architectures might be too old
-  BASH_PARSER_MODE="AUTO"
-  if [ "$1" = "amd64" ]; then
-    BASH_PARSER_MODE="ON"
-  fi
-  cmake -DCMAKE_INSTALL_PREFIX=/usr/local -DKCOV_BASH_LINE_PARSER_MODE=$BASH_PARSER_MODE .. || exit 64
+  cmake -DCMAKE_INSTALL_PREFIX=/usr/local "$BASH_PARSER_OPTION" .. || exit 64
   make || exit 64
   make install || exit 64
   cd ..

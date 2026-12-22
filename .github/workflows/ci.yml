@@ -23,6 +23,19 @@ jobs:
       - name: Prepare
         run: chmod u+x .github/workflows/*.sh
 
+      - name: Cross-compile the bash parser
+        if: ${{ matrix.arch != 'amd64' }}
+        working-directory: src/engines/bash-line-parser
+        run: |
+          case "${{ matrix.arch }}" in
+            armv7) export GOARCH=arm GOARM=7 ;;
+            aarch64) export GOARCH=arm64 ;;
+            i386) export GOARCH=386 ;;
+            *) export GOARCH="${{ matrix.arch }}" ;;
+          esac
+          CGO_ENABLED=0 GOTOOLCHAIN=auto go build -trimpath -ldflags="-s -w" \
+            -o "$GITHUB_WORKSPACE/bash-line-parser.prebuilt" .
+
       - name: Build for matrix.arch == amd64
         if: ${{ matrix.arch == 'amd64' }}
         run: |

@@ -130,6 +130,9 @@ at run time with `--configure=bash-use-legacy-parser=1`.
 
 To build without network access, run `go mod vendor` in
 `src/engines/bash-line-parser` beforehand, or fill the Go module cache.
+Alternatively, build the parser elsewhere (it can be cross-compiled, see
+`cmake/BashLineParser.cmake`), and use it with
+`-DKCOV_BASH_LINE_PARSER_PREBUILT=<file>`.
 
 
 Troubleshooting
