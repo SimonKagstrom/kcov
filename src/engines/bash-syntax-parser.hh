@@ -1,25 +1,48 @@
 #pragma once
 
+#include <stdio.h>
+#include <sys/types.h>
+
 #include <string>
 #include <vector>
 
 namespace kcov
 {
-	namespace bash
+	/**
+	 * Finds the executable lines of bash scripts.
+	 *
+	 * This uses a helper program (see bash-line-parser/), which is embedded in
+	 * kcov. It's started when it's first needed, and then used for all scripts.
+	 */
+	class BashSyntaxParser
 	{
-		/**
-		 * Install the bash parser helper (see bash-line-parser/) in a directory.
-		 *
-		 * @return the path of the helper, or an empty string if kcov was built
-		 *         without it or it couldn't be written
-		 */
-		std::string installSyntaxParser(const std::string &directory);
-
+	public:
 		struct SyntaxError
 		{
 			unsigned int line; // Where the command with the error starts, 0 if none
 			std::string message;
 		};
+
+		BashSyntaxParser();
+
+		~BashSyntaxParser();
+
+		/**
+		 * Write the helper to a directory.
+		 *
+		 * @param directory where to put it
+		 * @param bashVersion the bash version as major * 100 + minor, e.g., 502
+		 *        for bash 5.2
+		 *
+		 * @return false if kcov was built without it or it couldn't be written
+		 */
+		bool install(const std::string &directory, unsigned int bashVersion);
+
+		/**
+		 * Whether scripts can be parsed, i.e., the helper is installed and
+		 * didn't fail
+		 */
+		bool isAvailable() const;
 
 		/**
 		 * Find the lines of a bash script where bash reports executed commands.
@@ -30,17 +53,31 @@ namespace kcov
 		 * the last), and inside command substitutions it also depends on the
 		 * bash version. The returned lines are the ones bash will report.
 		 *
-		 * @param helper the path of the installed helper
 		 * @param filename the script
-		 * @param bashVersion the bash version as major * 100 + minor, e.g., 502
-		 *        for bash 5.2
 		 * @param lines output: the line numbers (1-based), sorted and unique
 		 * @param error output: set if the script couldn't be parsed completely.
 		 *        The lines are then only those before the error.
 		 *
-		 * @return false if the helper couldn't be run or failed
+		 * @return false if the helper failed. It's not available anymore then.
 		 */
-		bool findCodeLines(const std::string &helper, const std::string &filename,
-				unsigned int bashVersion, std::vector<unsigned int> &lines, SyntaxError &error);
-	}
+		bool findCodeLines(const std::string &filename, std::vector<unsigned int> &lines, SyntaxError &error);
+
+	private:
+		BashSyntaxParser(const BashSyntaxParser &) = delete;
+		BashSyntaxParser &operator=(const BashSyntaxParser &) = delete;
+
+		bool start();
+
+		void stop();
+
+		bool sendRequest(const std::string &filename);
+
+		bool readResponse(std::vector<unsigned int> &lines, SyntaxError &error);
+
+		std::string m_path; // The installed helper, empty if not available
+		unsigned int m_bashVersion;
+		pid_t m_child;
+		int m_requests;
+		FILE *m_responses;
+	};
 }

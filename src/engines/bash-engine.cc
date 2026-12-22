@@ -133,7 +133,11 @@ public:
 
 		// Without the parser helper, the line-based parser is used
 		if (!conf.keyAsInt("bash-use-basic-parser") && !conf.keyAsInt("bash-use-legacy-parser"))
-			m_syntaxParser = bash::installSyntaxParser(IOutputHandler::getInstance().getBaseDirectory());
+		{
+			// Assume a recent bash if the version couldn't be determined
+			m_syntaxParser.install(IOutputHandler::getInstance().getBaseDirectory(),
+					m_bashVersion ? m_bashVersion : 502);
+		}
 
 		m_listener = &listener;
 
@@ -619,22 +623,19 @@ private:
 
 		if (conf.keyAsInt("bash-use-basic-parser"))
 			parseFileBasic(filename, lines, crc);
-		else if (m_syntaxParser == "" || !parseFileSyntax(filename, crc))
+		else if (!m_syntaxParser.isAvailable() || !parseFileSyntax(filename, crc))
 			parseFileFull(filename, lines, crc);
 	}
 
 	// Use the mvdan/sh based parser
 	bool parseFileSyntax(const std::string &filename, uint32_t crc)
 	{
-		// Assume a recent bash if the version couldn't be determined
-		unsigned int version = m_bashVersion ? m_bashVersion : 502;
 		std::vector<unsigned int> codeLines;
-		bash::SyntaxError syntaxError;
+		BashSyntaxParser::SyntaxError syntaxError;
 
-		if (!bash::findCodeLines(m_syntaxParser, filename, version, codeLines, syntaxError))
+		if (!m_syntaxParser.findCodeLines(filename, codeLines, syntaxError))
 		{
 			warning("Can't run the bash parser helper, using the legacy parser");
-			m_syntaxParser = "";
 
 			return false;
 		}
@@ -1044,7 +1045,7 @@ private:
 	bool m_bashSupportsXtraceFd;
 	unsigned int m_bashVersion;
 	enum InputType m_inputType;
-	std::string m_syntaxParser; // Path of the parser helper, empty if not used
+	BashSyntaxParser m_syntaxParser;
 };
 
 // This ugly stuff should be fixed
