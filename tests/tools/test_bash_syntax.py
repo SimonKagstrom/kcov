@@ -169,7 +169,7 @@ class bash_syntax_deleted_script(BashSyntaxBase):
             + self.sources
             + "/tests/bash/deleted-script.sh"
         )
-        self.assertEqual(0, rv)
+        self.assertEqual(0, rv, output)
         self.assertNotIn(b"Can't run", output)
         # From the syntax parser, not the legacy one
         self.assertRegex(output, rb"bash_code_line [^\n]*/simple-commands.sh:")
