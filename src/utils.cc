@@ -601,6 +601,15 @@ const std::string &get_real_path(const std::string &path)
 	return realPathCache[path];
 }
 
+std::string get_environment_path(const std::string &path, const char *special)
+{
+	const std::string &realPath = get_real_path(path);
+
+	if (realPath.find_first_of(special) != std::string::npos)
+		return path;
+
+	return realPath;
+}
 
 bool string_is_integer(const std::string &str, unsigned base)
 {

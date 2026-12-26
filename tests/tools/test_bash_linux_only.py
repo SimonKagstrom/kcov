@@ -1,3 +1,5 @@
+import os
+
 import libkcov
 from libkcov import cobertura
 
@@ -80,3 +82,20 @@ class bash_ldpreload_multilib(libkcov.TestCase):
         dom = cobertura.parseFile(self.outbase + "/kcov/sh-shebang.sh/cobertura.xml")
         self.assertIsNone(cobertura.hitsPerLine(dom, "sh-shebang.sh", 1))
         self.assertEqual(1, cobertura.hitsPerLine(dom, "sh-shebang.sh", 4))
+
+
+# Issue #461
+class bash_sh_shebang_relative_outdir_and_changed_directory(libkcov.TestCase):
+    def runTest(self):
+        rv, o = self.do(
+            self.kcov
+            + " --bash-handle-sh-invocation "
+            + os.path.relpath(self.outbase + "/kcov")
+            + " "
+            + self.sources
+            + "/tests/bash/change-directory.sh"
+        )
+
+        dom = cobertura.parseFile(self.outbase + "/kcov/change-directory.sh/cobertura.xml")
+        assert cobertura.hitsPerLine(dom, "sh-shebang.sh", 4) == 1
+        assert b"cannot be preloaded" not in o

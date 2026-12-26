@@ -675,3 +675,21 @@ class bash_done_with_redirects(libkcov.TestCase):
         assert cobertura.hitsPerLine(dom, "done-with-redirects.sh", 79) == 1
         assert cobertura.hitsPerLine(dom, "done-with-redirects.sh", 83) == 1
         assert cobertura.hitsPerLine(dom, "done-with-redirects.sh", 87) == 1
+
+
+# Issue #461
+class bash_relative_outdir_and_changed_directory(libkcov.TestCase):
+    def runTest(self):
+        rv, o = self.do(
+            self.kcov
+            + " "
+            + os.path.relpath(self.outbase + "/kcov")
+            + " "
+            + self.sources
+            + "/tests/bash/change-directory.sh"
+        )
+
+        dom = cobertura.parseFile(self.outbase + "/kcov/change-directory.sh/cobertura.xml")
+
+        assert cobertura.hitsPerLine(dom, "change-directory.sh", 5) == 1
+        assert cobertura.hitsPerLine(dom, "short-test.sh", 5) == 11

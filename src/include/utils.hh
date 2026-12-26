@@ -159,6 +159,17 @@ std::string trim_string(const std::string &strIn, const std::string &trimEndChar
 
 const std::string &get_real_path(const std::string &path);
 
+/**
+ * Get the path to use for a file in the environment of the traced program. The
+ * program might change directory, so relative paths are resolved.
+ *
+ * @param path the path to the file, which must exist
+ * @param special characters which the reader of the variable doesn't take literally
+ *
+ * @return the resolved path, or @a path if resolving it adds a special character
+ */
+std::string get_environment_path(const std::string &path, const char *special);
+
 // Split into path / filename
 std::pair<std::string, std::string> split_path(const std::string &pathStr);
 
