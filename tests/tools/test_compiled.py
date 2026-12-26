@@ -107,6 +107,25 @@ class exec_restores_cpu_affinity(libkcov.TestCase):
         assert b"%d" % cpus in o.splitlines()
 
 
+class relative_outdir_and_changed_directory(libkcov.TestCase):
+    @unittest.skipIf(sys.platform.startswith("darwin"), "Not for OSX")
+    def runTest(self):
+        rv, o = self.do(
+            self.kcov
+            + " "
+            + os.path.relpath(self.outbase + "/kcov")
+            + " "
+            + self.binaries
+            + "/chdir_exec "
+            + self.sources
+            + "/tests/bash",
+            False,
+        )
+        assert rv == 0
+        assert b"started from another directory" in o
+        assert b"libkcov_sowrapper.so" not in o
+
+
 class short_filename(libkcov.TestCase):
     @unittest.expectedFailure
     def runTest(self):

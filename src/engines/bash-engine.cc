@@ -123,6 +123,12 @@ public:
 			return false;
 		}
 
+		// Bash expands BASH_ENV, and LD_PRELOAD is split at spaces and colons
+		helperPath = get_environment_path(helperPath, "$`\\");
+		helperDebugTrapPath = get_environment_path(helperDebugTrapPath, "$`\\");
+		redirectorPath = get_environment_path(redirectorPath, " :");
+		cloexecPath = get_environment_path(cloexecPath, " :");
+
 		m_listener = &listener;
 
 		/* Launch child */

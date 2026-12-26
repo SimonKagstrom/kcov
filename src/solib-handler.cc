@@ -77,10 +77,13 @@ public:
 		std::string kcov_solib_pipe_path = IOutputHandler::getInstance().getOutDirectory() + "kcov-solib.pipe";
 		std::string kcov_solib_path = IOutputHandler::getInstance().getBaseDirectory() + "libkcov_sowrapper.so";
 
-		// Skip this very special library
-		m_foundSolibs[get_real_path(kcov_solib_path)] = true;
-
 		write_file(__library_data.data(), __library_data.size(), "%s", kcov_solib_path.c_str());
+
+		// LD_PRELOAD is split at spaces and colons
+		kcov_solib_path = get_environment_path(kcov_solib_path, " :");
+
+		// Skip this very special library
+		m_foundSolibs[kcov_solib_path] = true;
 
 		unlink(kcov_solib_pipe_path.c_str());
 
@@ -116,7 +119,7 @@ public:
 				"Can't start solib thread\n");
 		m_solibThreadValid = true;
 
-		std::string kcov_solib_env = "KCOV_SOLIB_PATH=" + kcov_solib_pipe_path;
+		std::string kcov_solib_env = "KCOV_SOLIB_PATH=" + get_real_path(kcov_solib_pipe_path);
 
 		free(m_envString);
 		m_envString = (char *) xmalloc(kcov_solib_env.size() + 1);
