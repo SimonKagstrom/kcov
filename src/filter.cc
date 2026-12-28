@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <regex>
+#include <unordered_map>
 
 using namespace kcov;
 
@@ -165,6 +166,8 @@ public:
 				"orig-path-prefix");
 		m_newRoot = IConfiguration::getInstance().keyAsString(
 				"new-path-prefix");
+		if (m_origRoot.length() > 0 && m_newRoot.length() > 0)
+			m_rootRegex = std::regex(m_origRoot);
 	}
 
 	~Filter()
@@ -197,15 +200,16 @@ public:
 		return out;
 	}
 
+	// Called for every line of the debug info, so remember the result per file
 	std::string mangleSourcePath(const std::string &path)
 	{
+		std::unordered_map<std::string, std::string>::const_iterator known = m_mangled.find(path);
+		if (known != m_mangled.end())
+			return known->second;
 		std::string filename = get_real_path(path);
 		if (m_origRoot.length() > 0 && m_newRoot.length() > 0)
-		{
-			std::regex regexRoot(m_origRoot);
-			filename = get_real_path(regex_replace (filename,regexRoot,m_newRoot));
-			
-		}
+			filename = get_real_path(regex_replace (filename,m_rootRegex,m_newRoot));
+		m_mangled[path] = filename;
 		return filename;
 	}
 
@@ -343,6 +347,8 @@ private:
 	PathHandler *m_pathHandler;
 	std::string m_origRoot;
 	std::string m_newRoot;
+	std::regex m_rootRegex;
+	std::unordered_map<std::string, std::string> m_mangled;
 };
 
 IFilter &IFilter::create()

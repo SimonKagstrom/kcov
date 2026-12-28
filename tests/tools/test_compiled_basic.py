@@ -1,3 +1,5 @@
+import os
+import shutil
 import sys
 import unittest
 
@@ -74,6 +76,36 @@ class shared_library_accumulate(libkcov.TestCase):
         assert cobertura.hitsPerLine(dom, "main.c", 9) == 1
         assert cobertura.hitsPerLine(dom, "solib.c", 5) == 1
         assert cobertura.hitsPerLine(dom, "solib.c", 11) >= 1
+
+
+class replace_src_path(libkcov.TestCase):
+    @unittest.skipIf(
+        sys.platform.startswith("darwin"),
+        "Not for OSX (does not work with the mach-engine for now)",
+    )
+    def runTest(self):
+        replaced = os.path.realpath(self.outdir) + "/replaced"
+        shutil.copytree(self.sources + "/tests/subdir", replaced)
+
+        rv, o = self.do(
+            self.kcov
+            + " --replace-src-path=^.*/tests/subdir/:"
+            + replaced
+            + "/ "
+            + self.outbase
+            + "/kcov "
+            + self.binaries
+            + "/main-tests 5",
+            False,
+        )
+
+        dom = cobertura.parseFile(self.outbase + "/kcov/main-tests/cobertura.xml")
+        filenames = [
+            tag.attributes["filename"].value for tag in dom.getElementsByTagName("class")
+        ]
+        assert any(name.endswith("replaced/file.c") for name in filenames)
+        assert not any(name.endswith("subdir/file.c") for name in filenames)
+        assert any(name.endswith("main.cc") for name in filenames)
 
 
 class MainTestBase(libkcov.TestCase):
