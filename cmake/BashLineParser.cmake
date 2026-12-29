@@ -12,8 +12,9 @@
 # itself, a newer Go toolchain. To build offline, fill the Go module cache or
 # run "go mod vendor" in src/engines/bash-line-parser beforehand.
 #
-# When cross-compiling, it's built for CMAKE_SYSTEM_NAME and
-# CMAKE_SYSTEM_PROCESSOR, or GOOS and GOARCH from the environment if set.
+# It's built for the target of the C compiler, including flags like -m32. GOOS,
+# GOARCH, GOARM and GOTOOLCHAIN from the environment have precedence. They are
+# taken when configuring and kept in the CMake cache.
 #
 # KCOV_BASH_LINE_PARSER_PREBUILT can be set to an already built helper, e.g., if
 # Go isn't available for the target. It can be cross-compiled anywhere, with
@@ -36,36 +37,76 @@ endif ()
 set (_blp_dir "${CMAKE_CURRENT_SOURCE_DIR}/engines/bash-line-parser")
 set (_blp_error "")
 
-# Without cgo, it's a static binary which works with any libc
-set (_blp_env CGO_ENABLED=0)
-if (NOT DEFINED ENV{GOTOOLCHAIN})
+# The build might be run in another environment than CMake
+foreach (_blp_var GOOS GOARCH GOARM GOTOOLCHAIN)
+	if (NOT "$ENV{${_blp_var}}" STREQUAL "")
+		set (_KCOV_BASH_LINE_PARSER_${_blp_var} "$ENV{${_blp_var}}" CACHE INTERNAL "${_blp_var} for the bash parser")
+	endif ()
+	set (_blp_${_blp_var} "${_KCOV_BASH_LINE_PARSER_${_blp_var}}")
+endforeach ()
+
+if (NOT _blp_GOTOOLCHAIN)
 	# Some distributions disable fetching a newer toolchain by default
-	list (APPEND _blp_env GOTOOLCHAIN=auto)
+	set (_blp_GOTOOLCHAIN auto)
+endif ()
+if (NOT _blp_GOOS)
+	string (TOLOWER "${CMAKE_SYSTEM_NAME}" _blp_GOOS)
 endif ()
 
-# Go doesn't know about the CMake toolchain file, and would build for the host
-if (CMAKE_CROSSCOMPILING AND NOT KCOV_BASH_LINE_PARSER_PREBUILT)
-	if (NOT DEFINED ENV{GOOS})
-		string (TOLOWER "${CMAKE_SYSTEM_NAME}" _blp_goos)
-		list (APPEND _blp_env "GOOS=${_blp_goos}")
-	endif ()
-	if (NOT DEFINED ENV{GOARCH})
-		string (TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _blp_processor)
-		if (_blp_processor MATCHES "^(x86_64|amd64)$")
-			list (APPEND _blp_env GOARCH=amd64)
-		elseif (_blp_processor MATCHES "^(i[3-6]86|x86)$")
-			list (APPEND _blp_env GOARCH=386)
-		elseif (_blp_processor MATCHES "^(aarch64|arm64)$")
-			list (APPEND _blp_env GOARCH=arm64)
-		elseif (_blp_processor MATCHES "^armv?([567])")
-			list (APPEND _blp_env GOARCH=arm "GOARM=${CMAKE_MATCH_1}")
-		elseif (_blp_processor MATCHES "^(riscv64|ppc64|ppc64le|s390x)$")
-			list (APPEND _blp_env "GOARCH=${_blp_processor}")
-		else ()
+# Go doesn't know what the compiler builds for, and would use the host
+if (NOT _blp_GOARCH AND NOT _blp_mode STREQUAL "OFF" AND NOT KCOV_BASH_LINE_PARSER_PREBUILT)
+	list (LENGTH CMAKE_OSX_ARCHITECTURES _blp_architectures)
+	if (APPLE AND _blp_architectures GREATER 1)
+		set (_blp_error "Can't build it for multiple architectures (${CMAKE_OSX_ARCHITECTURES})")
+	else ()
+		# Never compiles, but the error message has the architecture
+		file (WRITE "${CMAKE_CURRENT_BINARY_DIR}/bash-line-parser-arch.c" "
+#if defined(__x86_64__)
+	#error kcov_goarch amd64 0
+#elif defined(__i386__)
+	#error kcov_goarch 386 0
+#elif defined(__aarch64__)
+	#error kcov_goarch arm64 0
+#elif defined(__arm__) && (defined(__SOFTFP__) || __ARM_ARCH < 6)
+	#error kcov_goarch arm 5
+#elif defined(__arm__) && __ARM_ARCH == 6
+	#error kcov_goarch arm 6
+#elif defined(__arm__)
+	#error kcov_goarch arm 7
+#elif defined(__riscv) && __riscv_xlen == 64
+	#error kcov_goarch riscv64 0
+#elif defined(__powerpc64__) && defined(__LITTLE_ENDIAN__)
+	#error kcov_goarch ppc64le 0
+#elif defined(__powerpc64__)
+	#error kcov_goarch ppc64 0
+#elif defined(__s390x__)
+	#error kcov_goarch s390x 0
+#elif defined(__loongarch__) && __loongarch_grlen == 64
+	#error kcov_goarch loong64 0
+#else
+	#error unknown architecture
+#endif
+")
+		try_compile (_blp_compiled "${CMAKE_CURRENT_BINARY_DIR}/bash-line-parser-arch"
+			"${CMAKE_CURRENT_BINARY_DIR}/bash-line-parser-arch.c" OUTPUT_VARIABLE _blp_output)
+		if (_blp_output MATCHES "kcov_goarch ([a-z0-9]+) ([0-9])")
+			set (_blp_GOARCH "${CMAKE_MATCH_1}")
+			if (_blp_GOARCH STREQUAL "arm" AND NOT _blp_GOARM)
+				set (_blp_GOARM "${CMAKE_MATCH_2}")
+			endif ()
+		elseif (CMAKE_CROSSCOMPILING)
 			set (_blp_error "Don't know the GOARCH for ${CMAKE_SYSTEM_PROCESSOR}, set it in the environment")
 		endif ()
 	endif ()
 endif ()
+
+# Without cgo, it's a static binary which works with any libc
+set (_blp_env CGO_ENABLED=0)
+foreach (_blp_var GOOS GOARCH GOARM GOTOOLCHAIN)
+	if (_blp_${_blp_var})
+		list (APPEND _blp_env "${_blp_var}=${_blp_${_blp_var}}")
+	endif ()
+endforeach ()
 
 if (_blp_mode STREQUAL "OFF")
 	# Nothing to build
@@ -105,7 +146,7 @@ elseif (KCOV_BASH_LINE_PARSER_PREBUILT)
 	message (STATUS "Parsing bash scripts with mvdan.cc/sh, using ${KCOV_BASH_LINE_PARSER_PREBUILT}")
 	get_filename_component (KCOV_BASH_LINE_PARSER "${KCOV_BASH_LINE_PARSER_PREBUILT}" ABSOLUTE)
 else ()
-	message (STATUS "Parsing bash scripts with mvdan.cc/sh")
+	message (STATUS "Parsing bash scripts with mvdan.cc/sh (for ${_blp_GOOS}/${_blp_GOARCH})")
 	set (KCOV_BASH_LINE_PARSER "${CMAKE_CURRENT_BINARY_DIR}/bash-line-parser")
 	file (GLOB _blp_sources "${_blp_dir}/*.go" "${_blp_dir}/go.mod" "${_blp_dir}/go.sum")
 	add_custom_command (
