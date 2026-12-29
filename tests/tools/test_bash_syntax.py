@@ -156,6 +156,11 @@ class bash_syntax_heredoc_conditions(BashSyntaxBase):
         self.checkScript("heredoc-conditions.sh")
 
 
+class bash_syntax_redirections_and_parentheses(BashSyntaxBase):
+    def runTest(self):
+        self.checkScript("redirections-and-parentheses.sh")
+
+
 class bash_syntax_corner_cases(BashSyntaxBase):
     def runTest(self):
         self.checkScript("corner-cases.sh")

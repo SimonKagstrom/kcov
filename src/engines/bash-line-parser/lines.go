@@ -58,6 +58,8 @@ type context struct {
 	executing    int // bash's line number while executing this, if known
 	topLevelEnd  int // Last line of the top-level command this is part of
 	inHeredoc    bool
+	doubleParen  int // Offset of the second ( of the last ((
+	pushedLine   int // The line of all commands in a ((...), if not 0
 	substitution *substitution
 }
 
@@ -72,6 +74,9 @@ type finder struct {
 	printedLine map[syntax.Node]int
 	// The same for the lines bash records for function bodies and ( ... )
 	printedCompound map[syntax.Command]int
+	// bash >= 5.3: Lines of commands starting with a redirection which aren't
+	// their own ones, see pendingLine
+	inherited map[*syntax.Stmt]int
 	// bash >= 5.2: The regenerated text of substitutions
 	printed map[syntax.Node]printedText
 
@@ -114,6 +119,7 @@ func newFinder(source []byte, version int) *finder {
 		source:          source,
 		version:         version,
 		lineStarts:      []int{0},
+		inherited:       map[*syntax.Stmt]int{},
 		printedLine:     map[syntax.Node]int{},
 		printedCompound: map[syntax.Command]int{},
 		printed:         map[syntax.Node]printedText{},
@@ -150,6 +156,7 @@ func (f *finder) find(stmts []*syntax.Stmt) []int {
 	f.findHeredocs(stmts)
 	f.findContinuations(stmts)
 
+	f.findInherited(stmts)
 	ends := f.completeCommandEnds(stmts)
 	for i, stmt := range stmts {
 		f.visitStmt(stmt, context{topLevelEnd: ends[i]})
@@ -359,11 +366,9 @@ func isTraced(stmt *syntax.Stmt) bool {
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.TestClause, *syntax.ArithmCmd, *syntax.CaseClause, *syntax.ForClause:
 		return true
-	case *syntax.TimeClause:
-		// Bash reports an empty command for time without one
-		return cmd.Stmt == nil
 	default:
-		return isSimple(cmd)
+		// Bash only traces assignments and words, but not redirections
+		return isSimple(cmd) && len(simpleParts(stmt)) > len(stmt.Redirs)
 	}
 }
 
@@ -446,6 +451,9 @@ func (f *finder) ownLine(stmt *syntax.Stmt) int {
 		return f.lineAfterLookahead(posAdd(cmd.Case, uint(len("case"))), cmd.Word)
 	}
 
+	if line, ok := f.inherited[stmt]; ok {
+		return line
+	}
 	parts := simpleParts(stmt)
 	if len(parts) == 0 {
 		return f.line(stmt.Pos())
@@ -502,24 +510,23 @@ func startsWithWord(stmt *syntax.Stmt, first syntax.Node) bool {
 }
 
 func (f *finder) reportedLine(stmt *syntax.Stmt, ctx context) int {
-	own := f.ownLine(stmt)
-	s := ctx.substitution
-
-	if s == nil {
-		return own
-	}
-	if s.printed {
+	if s := ctx.substitution; s != nil && s.printed {
 		if line, ok := f.printedLine[stmt]; ok {
 			return s.base + line + f.printedOffsetInCommand(stmt)
 		}
 	}
 
-	return f.executedLine(own, s)
+	return f.executedLine(f.ownLine(stmt), ctx)
 }
 
 // The line in a substitution whose text is used as it is in the source. It is
 // parsed at execution time, starting at the line of the containing command.
-func (f *finder) executedLine(line int, s *substitution) int {
+func (f *finder) executedLine(line int, ctx context) int {
+	s := ctx.substitution
+
+	if ctx.pushedLine != 0 {
+		line = ctx.pushedLine
+	}
 	if s == nil {
 		return line
 	}
@@ -549,6 +556,9 @@ func (f *finder) visitStmt(stmt *syntax.Stmt, ctx context) {
 		if isSimple(stmt.Cmd) {
 			redirectLine = line
 		}
+	} else if len(stmt.Redirs) > 0 && isSimple(stmt.Cmd) {
+		// Not reported, but the line number is set for its redirections
+		redirectLine = f.reportedLine(stmt, ctx)
 	}
 
 	if subshell, ok := stmt.Cmd.(*syntax.Subshell); ok {
@@ -556,7 +566,7 @@ func (f *finder) visitStmt(stmt *syntax.Stmt, ctx context) {
 		if s := ctx.substitution; s != nil && s.printed {
 			ctx.executing = s.base + f.printedCompound[subshell]
 		} else {
-			ctx.executing = f.executedLine(f.endLine(subshell), ctx.substitution)
+			ctx.executing = f.executedLine(f.endLine(subshell), ctx)
 		}
 		redirectLine = ctx.executing
 	}
@@ -580,6 +590,15 @@ func (f *finder) visitCommand(cmd syntax.Command, ctx context) {
 	case *syntax.Block:
 		f.visitStmts(cmd.Stmts, ctx)
 	case *syntax.Subshell:
+		// Bash reads a (( up to the matching ) to see if it's arithmetic. If
+		// it isn't, it parses that text again, but is already at the ).
+		start := offset(cmd.Pos())
+		if ctx.pushedLine == 0 && ctx.doubleParen == start {
+			ctx.pushedLine = f.endLine(cmd)
+		}
+		if length, ok := doubleParens(f.source, start); ok {
+			ctx.doubleParen = start + length - 1
+		}
 		f.visitStmts(cmd.Stmts, ctx)
 	case *syntax.BinaryCmd:
 		f.visitStmt(cmd.X, ctx)
@@ -617,9 +636,9 @@ func (f *finder) visitCommand(cmd syntax.Command, ctx context) {
 			// Always printed with { ... }
 			ctx.executing = s.base + f.printedCompound[cmd]
 		} else if _, ok := cmd.Body.Cmd.(*syntax.Subshell); ok {
-			ctx.executing = f.executedLine(f.endLine(cmd.Body.Cmd), ctx.substitution)
+			ctx.executing = f.executedLine(f.endLine(cmd.Body.Cmd), ctx)
 		} else {
-			ctx.executing = f.executedLine(f.line(cmd.Body.Pos()), ctx.substitution)
+			ctx.executing = f.executedLine(f.line(cmd.Body.Pos()), ctx)
 		}
 		f.visitStmt(cmd.Body, ctx)
 	case *syntax.TimeClause:
@@ -660,6 +679,8 @@ func (f *finder) visitSubstitution(n syntax.Node, stmts []*syntax.Stmt, ctx cont
 	}
 	ctx.substitution = s
 	ctx.inHeredoc = false
+	ctx.doubleParen = 0
+	ctx.pushedLine = 0
 	// It's parsed and executed like a script of its own
 	ctx.executing = 0
 
@@ -669,12 +690,78 @@ func (f *finder) visitSubstitution(n syntax.Node, stmts []*syntax.Stmt, ctx cont
 			ends = append(ends, s.base+end)
 		}
 	} else {
+		f.findInherited(stmts)
 		for _, end := range f.completeCommandEnds(stmts) {
-			ends = append(ends, f.executedLine(end, s))
+			ends = append(ends, f.executedLine(end, ctx))
 		}
 	}
 	for i, stmt := range stmts {
 		ctx.topLevelEnd = ends[i]
 		f.visitStmt(stmt, ctx)
 	}
+}
+
+// Bash 5.3 records the line where it reads a word which can start a simple
+// command, and resets that after a simple command. The names of functions and
+// the patterns of a case also set it. If the next command starts with a
+// redirection, which doesn't set it, it gets the line of these.
+type pendingLine struct {
+	line  int
+	isSet bool
+}
+
+func (f *finder) findInherited(stmts []*syntax.Stmt) {
+	if f.version < 503 {
+		return
+	}
+	pending := &pendingLine{}
+	for _, stmt := range stmts {
+		f.walkPending(stmt, pending)
+	}
+}
+
+// Visit the commands in the order bash reads them
+func (f *finder) walkPending(node syntax.Node, pending *pendingLine) {
+	syntax.Walk(node, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.Stmt:
+			if isSimple(n.Cmd) {
+				if parts := simpleParts(n); pending.isSet && len(parts) > 0 {
+					if _, ok := parts[0].(*syntax.Redirect); ok {
+						f.inherited[n] = pending.line
+					}
+				}
+				pending.isSet = false
+				return false
+			}
+		case *syntax.Word:
+			// Substitutions are parsed on their own
+			return false
+		case *syntax.CaseClause:
+			previous := offset(n.In)
+			for _, item := range n.Items {
+				first := offset(item.Patterns[0].Pos())
+				// A pattern directly after "in" or ";;" doesn't set it
+				if len(item.Patterns) > 1 || bytes.ContainsAny(f.source[previous:first], "\n(") {
+					*pending = pendingLine{f.endLine(item.Patterns[len(item.Patterns)-1]), true}
+				}
+				for _, stmt := range item.Stmts {
+					f.walkPending(stmt, pending)
+				}
+				if item.OpPos.IsValid() {
+					previous = offset(item.OpPos)
+				}
+			}
+			return false
+		case *syntax.FuncDecl:
+			if n.RsrvWord {
+				return true
+			}
+			*pending = pendingLine{f.line(n.Pos()), true}
+			f.walkPending(n.Body, pending)
+			pending.isSet = false
+			return false
+		}
+		return true
+	})
 }

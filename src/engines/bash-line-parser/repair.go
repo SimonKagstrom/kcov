@@ -25,7 +25,20 @@ const (
 	maxRepairs = 200
 	// How far to look for the start of the construct with the error
 	maxRepairDistance = 4096
+	// Replaces the (( of nested subshells. Not just a space, as bash treats
+	// these differently from a "( (" in the script.
+	splitParens = "( \t \t("
 )
+
+// Is there a (( at an offset of the (repaired) source? Returns the length.
+func doubleParens(source []byte, at int) (int, bool) {
+	for _, parens := range []string{"((", splitParens} {
+		if at < len(source) && bytes.HasPrefix(source[at:], []byte(parens)) {
+			return len(parens), true
+		}
+	}
+	return 0, false
+}
 
 // Scripts in other encodings than UTF-8
 func replaceInvalidUTF8(source []byte) []byte {
@@ -84,7 +97,7 @@ func repairs(source []byte, start int, err error) [][]byte {
 			}
 			if end >= len(source) || source[end] != ')' {
 				// Bash decides like this if it's nested subshells instead
-				add(i, i+2, "( (")
+				add(i, i+2, splitParens)
 				continue
 			}
 			if end+1 < at {

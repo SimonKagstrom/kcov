@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -39,6 +40,10 @@ func isArithmFor(cmd syntax.Command) bool {
 
 func (f *finder) isPrinted(substitution syntax.Node) bool {
 	if s, ok := substitution.(*syntax.CmdSubst); ok && s.Backquotes {
+		return false
+	}
+	// Bash assumes that $(( is arithmetic, and uses the text as it is
+	if _, ok := doubleParens(f.source, offset(substitution.Pos())+1); ok {
 		return false
 	}
 	return f.version >= 502
@@ -127,6 +132,14 @@ func (f *finder) printedOffsetInCommand(stmt *syntax.Stmt) int {
 	if len(parts) == 0 {
 		return 0
 	}
+	// Redirections are printed after the words
+	isRedirect := func(n syntax.Node) int {
+		if _, ok := n.(*syntax.Redirect); ok {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(parts, func(a, b syntax.Node) int { return isRedirect(a) - isRedirect(b) })
 	newlines := f.partNewlines(parts[0])
 	if startsWithWord(stmt, parts[0]) && len(parts) > 1 && f.version < 503 {
 		if _, ok := parts[1].(*syntax.Redirect); !ok {
@@ -235,7 +248,7 @@ func (p *printer) endConnection() {
 
 func (p *printer) stmt(stmt *syntax.Stmt) {
 	p.afterBodies = false
-	if isTraced(stmt) {
+	if isTraced(stmt) || isSimple(stmt.Cmd) {
 		p.printedLine[stmt] = p.line
 	}
 	if isArithmFor(stmt.Cmd) {
