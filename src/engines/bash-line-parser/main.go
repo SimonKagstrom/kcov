@@ -7,8 +7,9 @@
 // script can't be parsed completely, the lines up to the command with the
 // error are followed by "error <line of that command> <message>".
 //
-// Without a script, it reads names of scripts from stdin, each terminated by a
-// NUL byte, until that is closed. The output for each is followed by "end".
+// Without a script, it reads the contents of scripts from stdin, each after a
+// line with the size in bytes, until that is closed. The output for each is
+// followed by "end".
 package main
 
 import (
@@ -34,18 +35,32 @@ func main() {
 
 	out := bufio.NewWriter(os.Stdout)
 	if len(os.Args) == 3 {
-		printLines(out, version, os.Args[2])
+		source, err := os.ReadFile(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		printLines(out, version, source)
 		out.Flush()
 		return
 	}
 
 	in := bufio.NewReader(os.Stdin)
 	for {
-		name, err := in.ReadString(0)
+		header, err := in.ReadString('\n')
 		if err != nil {
 			return
 		}
-		printLines(out, version, strings.TrimSuffix(name, "\x00"))
+		size, err := strconv.ParseInt(strings.TrimSuffix(header, "\n"), 10, 64)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Invalid size:", err)
+			os.Exit(1)
+		}
+		source, err := io.ReadAll(io.LimitReader(in, size))
+		if err != nil || int64(len(source)) != size {
+			return
+		}
+		printLines(out, version, source)
 		fmt.Fprintln(out, "end")
 		if out.Flush() != nil {
 			return
@@ -53,14 +68,7 @@ func main() {
 	}
 }
 
-func printLines(out io.Writer, version int, script string) {
-	source, err := os.ReadFile(script)
-	if err != nil {
-		// Temporary scripts can be gone already
-		printError(out, 1, err.Error())
-		return
-	}
-
+func printLines(out io.Writer, version int, source []byte) {
 	lines, parseErr := codeLinesOrPanic(source, version)
 	for _, line := range lines {
 		fmt.Fprintln(out, line)

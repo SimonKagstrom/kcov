@@ -623,17 +623,17 @@ private:
 
 		if (conf.keyAsInt("bash-use-basic-parser"))
 			parseFileBasic(filename, lines, crc);
-		else if (!m_syntaxParser.isAvailable() || !parseFileSyntax(filename, crc))
+		else if (!m_syntaxParser.isAvailable() || !parseFileSyntax(filename, lines, crc))
 			parseFileFull(filename, lines, crc);
 	}
 
 	// Use the mvdan/sh based parser
-	bool parseFileSyntax(const std::string &filename, uint32_t crc)
+	bool parseFileSyntax(const std::string &filename, const std::vector<std::string> &lines, uint32_t crc)
 	{
 		std::vector<unsigned int> codeLines;
 		BashSyntaxParser::SyntaxError syntaxError;
 
-		if (!m_syntaxParser.findCodeLines(filename, codeLines, syntaxError))
+		if (!m_syntaxParser.findCodeLines(lines, codeLines, syntaxError))
 		{
 			warning("Can't run the bash parser helper, using the legacy parser");
 
@@ -650,7 +650,7 @@ private:
 		{
 			kcov_debug(ENGINE_MSG, "Can't parse %s from line %u, using the legacy parser for the rest: %s\n",
 					filename.c_str(), syntaxError.line, syntaxError.message.c_str());
-			parseFileFull(filename, ISourceFileCache::getInstance().getLines(filename), crc, syntaxError.line);
+			parseFileFull(filename, lines, crc, syntaxError.line);
 		}
 
 		return true;

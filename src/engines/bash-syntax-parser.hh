@@ -53,14 +53,15 @@ namespace kcov
 		 * the last), and inside command substitutions it also depends on the
 		 * bash version. The returned lines are the ones bash will report.
 		 *
-		 * @param filename the script
+		 * @param source the lines of the script. The helper doesn't open it
+		 *        itself, as it can be e.g. /dev/stdin or deleted already.
 		 * @param lines output: the line numbers (1-based), sorted and unique
 		 * @param error output: set if the script couldn't be parsed completely.
 		 *        The lines are then only those before the error.
 		 *
 		 * @return false if the helper failed. It's not available anymore then.
 		 */
-		bool findCodeLines(const std::string &filename, std::vector<unsigned int> &lines, SyntaxError &error);
+		bool findCodeLines(const std::vector<std::string> &source, std::vector<unsigned int> &lines, SyntaxError &error);
 
 	private:
 		BashSyntaxParser(const BashSyntaxParser &) = delete;
@@ -70,7 +71,7 @@ namespace kcov
 
 		void stop();
 
-		bool sendRequest(const std::string &filename);
+		bool sendRequest(const std::vector<std::string> &source);
 
 		bool readResponse(std::vector<unsigned int> &lines, SyntaxError &error);
 

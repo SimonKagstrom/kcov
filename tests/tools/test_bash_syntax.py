@@ -173,3 +173,30 @@ class bash_syntax_deleted_script(BashSyntaxBase):
         self.assertNotIn(b"Can't run", output)
         # From the syntax parser, not the legacy one
         self.assertRegex(output, rb"bash_code_line [^\n]*/simple-commands.sh:")
+
+
+class bash_syntax_source_stdin(BashSyntaxBase):
+    """The stdin of kcov, or the pipe to the parser, isn't read until it's closed"""
+
+    def runTest(self):
+        # Not closed before kcov is done
+        read_end, write_end = os.pipe()
+        try:
+            term = subprocess.run(
+                [
+                    self.kcov,
+                    "--bash-dont-parse-binary-dir",
+                    self.outbase + "/kcov",
+                    self.sources + "/tests/bash/source-stdin.sh",
+                ],
+                stdin=read_end,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=60,
+            )
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+        self.assertEqual(0, term.returncode, term.stderr)
+        self.assertIn(b"from-stdin", term.stdout)
+        self.assertIn(b"done", term.stdout)

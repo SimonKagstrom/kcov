@@ -54,12 +54,13 @@ bool BashSyntaxParser::isAvailable() const
 	return m_path != "";
 }
 
-bool BashSyntaxParser::findCodeLines(const std::string &filename, std::vector<unsigned int> &lines, SyntaxError &error)
+bool BashSyntaxParser::findCodeLines(const std::vector<std::string> &source, std::vector<unsigned int> &lines,
+		SyntaxError &error)
 {
 	if (!isAvailable())
 		return false;
 
-	if ((m_child < 0 && !start()) || !sendRequest(filename) || !readResponse(lines, error))
+	if ((m_child < 0 && !start()) || !sendRequest(source) || !readResponse(lines, error))
 	{
 		stop();
 		m_path = "";
@@ -142,11 +143,17 @@ void BashSyntaxParser::stop()
 	m_child = -1;
 }
 
-bool BashSyntaxParser::sendRequest(const std::string &filename)
+bool BashSyntaxParser::sendRequest(const std::vector<std::string> &source)
 {
-	// Including the NUL at the end
-	const char *data = filename.c_str();
-	size_t left = filename.size() + 1;
+	std::string contents;
+
+	for (std::vector<std::string>::const_iterator it = source.begin(); it != source.end(); ++it)
+		contents += *it + "\n";
+
+	// The helper reads all of it before it responds
+	const std::string request = std::to_string(contents.size()) + "\n" + contents;
+	const char *data = request.data();
+	size_t left = request.size();
 	struct sigaction ignore = {};
 	struct sigaction old;
 
