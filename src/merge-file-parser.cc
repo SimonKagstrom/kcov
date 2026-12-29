@@ -548,13 +548,16 @@ private:
 	{
 	public:
 		File(const std::string &filename) :
-				m_filename(filename), m_local(false)
+				m_filename(filename), m_fileTimestamp(0), m_checksum(0), m_local(false)
 		{
 			void *data;
 			size_t size;
 
 			data = read_file(&size, "%s", filename.c_str());
-			panic_if(!data, "File %s exists, but can't be read???", filename.c_str());
+			// It existed just before, but temporary scripts can be gone by now
+			if (!data)
+				return;
+
 			m_checksum = hash_block(data, size);
 			m_fileTimestamp = get_file_timestamp(filename.c_str());
 

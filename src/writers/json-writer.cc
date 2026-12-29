@@ -46,6 +46,7 @@ public:
                 auto& file = cur.second;
                 unsigned int nExecutedLines = 0;
                 unsigned int nCodeLines = 0;
+                percentCovered = 0;
 
                 for (unsigned int n = 1; n < file->m_lastLineNr; n++)
                 {
@@ -122,6 +123,7 @@ public:
             File* file = it->second;
             unsigned int nExecutedLines = 0;
             unsigned int nCodeLines = 0;
+            percentCovered = 0;
 
             for (unsigned int n = 1; n < file->m_lastLineNr; n++)
             {

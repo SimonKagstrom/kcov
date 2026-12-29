@@ -62,7 +62,12 @@ void WriterBase::File::readFile(const std::string &filename)
 	FILE *fp = fopen(filename.c_str(), "r");
 	unsigned int lineNr = 1;
 
-	panic_if(!fp, "Can't open %s", filename.c_str());
+	// It existed just before, but temporary scripts can be gone by now
+	if (!fp)
+	{
+		m_lastLineNr = 0;
+		return;
+	}
 
 	while (1)
 	{
