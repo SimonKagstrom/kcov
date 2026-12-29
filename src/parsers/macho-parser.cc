@@ -235,9 +235,11 @@ private:
 
                 if (lineno && is_code && is_end_seq == false)
                 {
+                    const auto path = m_filter->mangleSourcePath(filename);
+
                     for (auto& listener : m_lineListeners)
                     {
-                        listener->onLine(filename, lineno, addr);
+                        listener->onLine(path, lineno, addr);
                     }
                 }
 
@@ -327,6 +329,8 @@ private:
 
     void setupParser(IFilter* filter) final
     {
+        m_filter = filter;
+
         auto& conf = IConfiguration::getInstance();
         if (conf.keyAsInt("is-go-binary"))
         {
@@ -379,6 +383,7 @@ private:
     std::vector<IFileListener*> m_fileListeners;
 
     std::string m_filename;
+    IFilter* m_filter {nullptr};
 
     // Dwarf data
     std::vector<struct section_64*> m_dwarfSections;
