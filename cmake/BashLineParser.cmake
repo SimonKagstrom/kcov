@@ -12,6 +12,9 @@
 # itself, a newer Go toolchain. To build offline, fill the Go module cache or
 # run "go mod vendor" in src/engines/bash-line-parser beforehand.
 #
+# When cross-compiling, it's built for CMAKE_SYSTEM_NAME and
+# CMAKE_SYSTEM_PROCESSOR, or GOOS and GOARCH from the environment if set.
+#
 # KCOV_BASH_LINE_PARSER_PREBUILT can be set to an already built helper, e.g., if
 # Go isn't available for the target. It can be cross-compiled anywhere, with
 #
@@ -40,6 +43,30 @@ if (NOT DEFINED ENV{GOTOOLCHAIN})
 	list (APPEND _blp_env GOTOOLCHAIN=auto)
 endif ()
 
+# Go doesn't know about the CMake toolchain file, and would build for the host
+if (CMAKE_CROSSCOMPILING AND NOT KCOV_BASH_LINE_PARSER_PREBUILT)
+	if (NOT DEFINED ENV{GOOS})
+		string (TOLOWER "${CMAKE_SYSTEM_NAME}" _blp_goos)
+		list (APPEND _blp_env "GOOS=${_blp_goos}")
+	endif ()
+	if (NOT DEFINED ENV{GOARCH})
+		string (TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _blp_processor)
+		if (_blp_processor MATCHES "^(x86_64|amd64)$")
+			list (APPEND _blp_env GOARCH=amd64)
+		elseif (_blp_processor MATCHES "^(i[3-6]86|x86)$")
+			list (APPEND _blp_env GOARCH=386)
+		elseif (_blp_processor MATCHES "^(aarch64|arm64)$")
+			list (APPEND _blp_env GOARCH=arm64)
+		elseif (_blp_processor MATCHES "^armv?([567])")
+			list (APPEND _blp_env GOARCH=arm "GOARM=${CMAKE_MATCH_1}")
+		elseif (_blp_processor MATCHES "^(riscv64|ppc64|ppc64le|s390x)$")
+			list (APPEND _blp_env "GOARCH=${_blp_processor}")
+		else ()
+			set (_blp_error "Don't know the GOARCH for ${CMAKE_SYSTEM_PROCESSOR}, set it in the environment")
+		endif ()
+	endif ()
+endif ()
+
 if (_blp_mode STREQUAL "OFF")
 	# Nothing to build
 elseif (KCOV_BASH_LINE_PARSER_PREBUILT)
@@ -55,7 +82,7 @@ else ()
 	find_program (GO_EXECUTABLE NAMES go)
 	if (NOT GO_EXECUTABLE)
 		set (_blp_error "Go wasn't found")
-	else ()
+	elseif (NOT _blp_error)
 		# Fetches what's missing, and fails if it can't or if Go is too old
 		execute_process (COMMAND "${CMAKE_COMMAND}" -E env ${_blp_env} "${GO_EXECUTABLE}" list -buildvcs=false -deps .
 			WORKING_DIRECTORY "${_blp_dir}"
