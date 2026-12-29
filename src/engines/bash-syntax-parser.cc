@@ -16,7 +16,7 @@ using namespace kcov;
 extern GeneratedData bash_line_parser_data;
 
 BashSyntaxParser::BashSyntaxParser() :
-		m_bashVersion(0), m_child(-1), m_requests(-1), m_responses(NULL)
+		m_bashVersion(0), m_debugTrap(false), m_child(-1), m_requests(-1), m_responses(NULL)
 {
 }
 
@@ -25,7 +25,7 @@ BashSyntaxParser::~BashSyntaxParser()
 	stop();
 }
 
-bool BashSyntaxParser::install(const std::string &directory, unsigned int bashVersion)
+bool BashSyntaxParser::install(const std::string &directory, unsigned int bashVersion, bool debugTrap)
 {
 	// Built without it
 	if (bash_line_parser_data.size() == 0)
@@ -45,6 +45,7 @@ bool BashSyntaxParser::install(const std::string &directory, unsigned int bashVe
 
 	m_path = path;
 	m_bashVersion = bashVersion;
+	m_debugTrap = debugTrap;
 
 	return true;
 }
@@ -102,7 +103,10 @@ bool BashSyntaxParser::start()
 		close(responses[0]);
 		close(responses[1]);
 
-		execl(m_path.c_str(), m_path.c_str(), version.c_str(), (char *) NULL);
+		if (m_debugTrap)
+			execl(m_path.c_str(), m_path.c_str(), "-debug-trap", version.c_str(), (char *) NULL);
+		else
+			execl(m_path.c_str(), m_path.c_str(), version.c_str(), (char *) NULL);
 		_exit(127);
 	}
 

@@ -136,7 +136,7 @@ public:
 		{
 			// Assume a recent bash if the version couldn't be determined
 			m_syntaxParser.install(IOutputHandler::getInstance().getBaseDirectory(),
-					m_bashVersion ? m_bashVersion : 502);
+					m_bashVersion ? m_bashVersion : 502, !conf.keyAsInt("bash-use-ps4"));
 		}
 
 		m_listener = &listener;

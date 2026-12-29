@@ -33,10 +33,12 @@ namespace kcov
 		 * @param directory where to put it
 		 * @param bashVersion the bash version as major * 100 + minor, e.g., 502
 		 *        for bash 5.2
+		 * @param debugTrap true if the lines are reported by a DEBUG trap, and
+		 *        not by the PS4 of an xtrace
 		 *
 		 * @return false if kcov was built without it or it couldn't be written
 		 */
-		bool install(const std::string &directory, unsigned int bashVersion);
+		bool install(const std::string &directory, unsigned int bashVersion, bool debugTrap);
 
 		/**
 		 * Whether scripts can be parsed, i.e., the helper is installed and
@@ -77,6 +79,7 @@ namespace kcov
 
 		std::string m_path; // The installed helper, empty if not available
 		unsigned int m_bashVersion;
+		bool m_debugTrap;
 		pid_t m_child;
 		int m_requests;
 		FILE *m_responses;

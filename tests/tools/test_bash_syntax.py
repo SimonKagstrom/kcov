@@ -70,7 +70,7 @@ class BashSyntaxBase(libkcov.TestCase):
 
         return lines
 
-    def kcovLines(self, path):
+    def kcovLines(self, path, options=""):
         """Line -> hits for the script, as reported by kcov"""
         name = os.path.basename(path)
         rv, output = self.do(
@@ -78,6 +78,8 @@ class BashSyntaxBase(libkcov.TestCase):
             + " --bash-parser="
             + bash_command()
             + " --bash-dont-parse-binary-dir "
+            + options
+            + " "
             + self.outbase
             + "/kcov "
             + path
@@ -159,6 +161,38 @@ class bash_syntax_heredoc_conditions(BashSyntaxBase):
 class bash_syntax_redirections_and_parentheses(BashSyntaxBase):
     def runTest(self):
         self.checkScript("redirections-and-parentheses.sh")
+
+
+class bash_syntax_multi_line_words(BashSyntaxBase):
+    def runTest(self):
+        self.checkScript("multi-line-words.sh")
+
+
+class bash_syntax_subshell_first(BashSyntaxBase):
+    """A script without anything before the first ("""
+
+    def runTest(self):
+        self.checkScript("subshell-first.sh")
+
+
+class bash_syntax_debug_trap(BashSyntaxBase):
+    """Commands with only redirections are reported by a DEBUG trap"""
+
+    def runTest(self):
+        if not self.haveSyntaxParser():
+            self.skipTest("kcov was built without the mvdan.cc/sh based parser")
+        if self.bashVersion() < (4, 2):
+            self.skipTest("needs bash 4.2 or later")
+
+        path = os.path.abspath(
+            self.sources + "/tests/bash/syntax/redirections-and-parentheses.sh"
+        )
+        with open(path) as script:
+            redirection = script.read().split("\n").index('> "$log"') + 1
+
+        lines = self.kcovLines(path, "--bash-method=DEBUG")
+        self.assertIn(redirection, lines)
+        self.assertEqual([], sorted(line for line, hits in lines.items() if hits == 0))
 
 
 class bash_syntax_corner_cases(BashSyntaxBase):

@@ -33,6 +33,7 @@ import (
 	"bytes"
 	"slices"
 	"sort"
+	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -58,14 +59,20 @@ type context struct {
 	executing    int // bash's line number while executing this, if known
 	topLevelEnd  int // Last line of the top-level command this is part of
 	inHeredoc    bool
-	doubleParen  int // Offset of the second ( of the last ((
+	doubleParen  int // Offset of the second ( of the last ((, or -1
 	pushedLine   int // The line of all commands in a ((...), if not 0
 	substitution *substitution
 }
 
+// How the lines are reported
+type bash struct {
+	version   int
+	debugTrap bool // By a DEBUG trap instead of an xtrace
+}
+
 type finder struct {
+	bash
 	source        []byte
-	version       int
 	lineStarts    []int
 	continuations []int // Offsets of the backslash-newlines bash removes
 	heredocs      []heredoc
@@ -83,17 +90,17 @@ type finder struct {
 	lines map[int]bool
 }
 
-func codeLines(source []byte, version int) ([]int, *parseError) {
+func codeLines(source []byte, bash bash) ([]int, *parseError) {
 	source = replaceInvalidUTF8(source)
 
-	f := newFinder(source, version)
+	f := newFinder(source, bash)
 	stmts, end, err := f.parse()
 
 repairing:
 	for i := 0; err != nil && i < maxRepairs; i++ {
 		at, _ := errorOffset(err)
 		for _, candidate := range repairs(f.source, end, err) {
-			repaired := newFinder(candidate, version)
+			repaired := newFinder(candidate, bash)
 			newStmts, newEnd, newErr := repaired.parse()
 
 			// Only if the parser gets further with it
@@ -114,10 +121,10 @@ repairing:
 	return lines, nil
 }
 
-func newFinder(source []byte, version int) *finder {
+func newFinder(source []byte, bash bash) *finder {
 	f := &finder{
 		source:          source,
-		version:         version,
+		bash:            bash,
 		lineStarts:      []int{0},
 		inherited:       map[*syntax.Stmt]int{},
 		printedLine:     map[syntax.Node]int{},
@@ -159,7 +166,7 @@ func (f *finder) find(stmts []*syntax.Stmt) []int {
 	f.findInherited(stmts)
 	ends := f.completeCommandEnds(stmts)
 	for i, stmt := range stmts {
-		f.visitStmt(stmt, context{topLevelEnd: ends[i]})
+		f.visitStmt(stmt, context{topLevelEnd: ends[i], doubleParen: -1})
 	}
 
 	out := make([]int, 0, len(f.lines))
@@ -263,7 +270,7 @@ func (f *finder) lineAfterNewline(newline int) int {
 	return line
 }
 
-// Find the backslash-newlines, except literal ones in single quotes,
+// Find the backslash-newlines, except literal ones in single quotes, quoted
 // here-documents and comments
 func (f *finder) findContinuations(stmts []*syntax.Stmt) {
 	type span struct{ start, end int }
@@ -275,7 +282,7 @@ func (f *finder) findContinuations(stmts []*syntax.Stmt) {
 			case *syntax.SglQuoted, *syntax.Comment:
 				literal = append(literal, span{offset(n.Pos()), offset(n.End())})
 			case *syntax.Redirect:
-				if n.Hdoc != nil {
+				if n.Hdoc != nil && isQuoted(n.Word) {
 					literal = append(literal, span{offset(n.Hdoc.Pos()), offset(n.Hdoc.End())})
 				}
 			}
@@ -306,6 +313,16 @@ func (f *finder) findContinuations(stmts []*syntax.Stmt) {
 			f.continuations = append(f.continuations, i)
 		}
 	}
+}
+
+// Is any part of the delimiter of a here-document quoted?
+func isQuoted(delimiter *syntax.Word) bool {
+	for _, part := range delimiter.Parts {
+		if lit, ok := part.(*syntax.Lit); !ok || strings.Contains(lit.Value, "\\") {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *finder) continuationsBetween(from, to int) int {
@@ -362,12 +379,18 @@ func isSimple(cmd syntax.Command) bool {
 }
 
 // Is this a statement bash reports a line for (and not only its parts)?
-func isTraced(stmt *syntax.Stmt) bool {
+func (f *finder) isTraced(stmt *syntax.Stmt) bool {
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.TestClause, *syntax.ArithmCmd, *syntax.CaseClause, *syntax.ForClause:
 		return true
+	case *syntax.TimeClause:
+		// An empty command for time without one
+		return f.debugTrap && cmd.Stmt == nil
 	default:
-		// Bash only traces assignments and words, but not redirections
+		if f.debugTrap {
+			return isSimple(cmd)
+		}
+		// An xtrace only has assignments and words, but no redirections
 		return isSimple(cmd) && len(simpleParts(stmt)) > len(stmt.Redirs)
 	}
 }
@@ -431,7 +454,7 @@ func (f *finder) lineAfterLookahead(wordEnd syntax.Pos, next syntax.Node) int {
 func (f *finder) ownLine(stmt *syntax.Stmt) int {
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.TestClause:
-		return f.wordEndLine(offset(cmd.End()))
+		return f.testLine(cmd)
 	case *syntax.ArithmCmd:
 		return f.endLine(cmd)
 	case *syntax.ForClause:
@@ -467,6 +490,31 @@ func (f *finder) ownLine(stmt *syntax.Stmt) int {
 	}
 
 	return f.lineAfterLookahead(parts[0].End(), next)
+}
+
+// The line of a [[ ... ]]. It's where bash is when it has read the outermost
+// expression. For && and ||, that includes the token after them.
+func (f *finder) testLine(cmd *syntax.TestClause) int {
+	x := cmd.X
+	for {
+		not, ok := x.(*syntax.UnaryTest)
+		if !ok || not.Op != syntax.TsNot {
+			break
+		}
+		x = not.X
+	}
+
+	switch x := x.(type) {
+	case *syntax.ParenTest:
+		return f.endLine(x)
+	case *syntax.UnaryTest:
+		return f.wordEndLine(offset(x.End()))
+	case *syntax.BinaryTest:
+		if x.Op != syntax.AndTest && x.Op != syntax.OrTest {
+			return f.wordEndLine(offset(x.End()))
+		}
+	}
+	return f.wordEndLine(offset(cmd.End()))
 }
 
 // The line of a for (( ... )). Bash keeps the line of the last one it has
@@ -547,7 +595,7 @@ func (f *finder) visitStmt(stmt *syntax.Stmt, ctx context) {
 		redirectLine = ctx.topLevelEnd
 	}
 
-	if isTraced(stmt) {
+	if f.isTraced(stmt) {
 		line := f.reportedLine(stmt, ctx)
 
 		f.lines[line] = true
@@ -679,7 +727,7 @@ func (f *finder) visitSubstitution(n syntax.Node, stmts []*syntax.Stmt, ctx cont
 	}
 	ctx.substitution = s
 	ctx.inHeredoc = false
-	ctx.doubleParen = 0
+	ctx.doubleParen = -1
 	ctx.pushedLine = 0
 	// It's parsed and executed like a script of its own
 	ctx.executing = 0

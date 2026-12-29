@@ -83,9 +83,29 @@ func (f *finder) wordNewlines(node syntax.Node) int {
 			}
 		case *syntax.SglQuoted:
 			newlines += bytes.Count(f.source[offset(n.Pos()):offset(n.End())], []byte("\n"))
-		case *syntax.ArithmExp:
-			newlines += f.rawNewlines(n)
+		case *syntax.ParamExp, *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.CStyleLoop:
+			newlines += f.textNewlines(n)
 			return false
+		}
+		return true
+	})
+
+	return newlines
+}
+
+// Newlines in something which is used as it is, except for the substitutions
+func (f *finder) textNewlines(node syntax.Node) int {
+	newlines := f.rawNewlines(node)
+	replace := func(n syntax.Node, stmts []*syntax.Stmt) bool {
+		newlines += f.substitutionNewlines(n, stmts) - f.rawNewlines(n)
+		return false
+	}
+	syntax.Walk(node, func(n syntax.Node) bool {
+		switch n := n.(type) {
+		case *syntax.CmdSubst:
+			return replace(n, n.Stmts)
+		case *syntax.ProcSubst:
+			return replace(n, n.Stmts)
 		}
 		return true
 	})
@@ -158,7 +178,7 @@ func (p *printer) flushHeredocs() {
 	p.line++
 	for _, r := range p.deferred {
 		if r.Hdoc != nil {
-			p.line += bytes.Count(p.source[offset(r.Hdoc.Pos()):offset(r.Hdoc.End())], []byte("\n"))
+			p.line += p.rawNewlines(r.Hdoc)
 		}
 		p.line++
 	}
@@ -248,7 +268,7 @@ func (p *printer) endConnection() {
 
 func (p *printer) stmt(stmt *syntax.Stmt) {
 	p.afterBodies = false
-	if isTraced(stmt) || isSimple(stmt.Cmd) {
+	if p.isTraced(stmt) || isSimple(stmt.Cmd) {
 		p.printedLine[stmt] = p.line
 	}
 	if isArithmFor(stmt.Cmd) {
@@ -309,9 +329,7 @@ func (p *printer) command(cmd syntax.Command) {
 		}
 		p.afterBodies = false
 	case *syntax.ForClause:
-		if _, ok := cmd.Loop.(*syntax.WordIter); ok {
-			p.line += p.wordNewlines(cmd.Loop)
-		}
+		p.line += p.wordNewlines(cmd.Loop)
 		p.line += 2 // ";\ndo\n"
 		p.list(cmd.Do)
 		p.line++ // "\ndone"
@@ -346,6 +364,9 @@ func (p *printer) command(cmd syntax.Command) {
 			// Bash 5.3 prints the first pattern after "in"
 			if i > 0 || p.version < 503 {
 				p.line++
+			}
+			for _, pattern := range item.Patterns {
+				p.line += p.wordNewlines(pattern)
 			}
 			p.line++ // "pattern)\n"
 			p.list(item.Stmts)
