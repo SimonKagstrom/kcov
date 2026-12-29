@@ -1,5 +1,5 @@
 /*
- * From bash 5.2, the text of a $(...) is parsed when it is read, and then
+ * From bash 5.2, the text of a $(...) or <(...) is parsed when it is read, and then
  * regenerated from the parsed command by print_cmd.c. The line numbers in it
  * are those of the regenerated text. This emulates the newlines print_cmd.c
  * emits.
@@ -19,6 +19,14 @@ type printer struct {
 	functionDef int // Printing a function body
 	arithmFor   int // The line of the last for (( ... ))
 	deferred    []*syntax.Redirect
+	wasHeredoc  bool // was_heredoc of print_cmd.c
+	afterBodies bool // The last thing printed are here-documents
+}
+
+// The regenerated text of a substitution
+type printedText struct {
+	newlines int
+	ends     []int // Last line of the complete command each statement is part of
 }
 
 func isArithmFor(cmd syntax.Command) bool {
@@ -29,22 +37,25 @@ func isArithmFor(cmd syntax.Command) bool {
 	return false
 }
 
-func (f *finder) isPrinted(s *syntax.CmdSubst) bool {
-	return f.version >= 502 && !s.Backquotes
+func (f *finder) isPrinted(substitution syntax.Node) bool {
+	if s, ok := substitution.(*syntax.CmdSubst); ok && s.Backquotes {
+		return false
+	}
+	return f.version >= 502
 }
 
-// Number of newlines in the regenerated text of a $(...). Also records where
-// the commands are in it.
-func (f *finder) newlinesPrinted(s *syntax.CmdSubst) int {
-	if newlines, ok := f.printedNewlines[s]; ok {
-		return newlines
+// Emulate printing a $(...) or <(...), also records where the commands are in
+// the text
+func (f *finder) print(substitution syntax.Node, stmts []*syntax.Stmt) printedText {
+	if text, ok := f.printed[substitution]; ok {
+		return text
 	}
 	p := &printer{finder: f}
-	p.list(s.Stmts)
+	ends := p.list(stmts)
 	p.flushHeredocs()
-	f.printedNewlines[s] = p.line
+	f.printed[substitution] = printedText{newlines: p.line, ends: ends}
 
-	return p.line
+	return f.printed[substitution]
 }
 
 // Newlines in the text of a word (or a part of a command consisting of words)
@@ -53,11 +64,10 @@ func (f *finder) wordNewlines(node syntax.Node) int {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.CmdSubst:
-			if f.isPrinted(n) {
-				newlines += f.newlinesPrinted(n)
-			} else {
-				newlines += f.rawNewlines(n)
-			}
+			newlines += f.substitutionNewlines(n, n.Stmts)
+			return false
+		case *syntax.ProcSubst:
+			newlines += f.substitutionNewlines(n, n.Stmts)
 			return false
 		case *syntax.DblQuoted:
 			// Without those in substitutions
@@ -68,7 +78,7 @@ func (f *finder) wordNewlines(node syntax.Node) int {
 			}
 		case *syntax.SglQuoted:
 			newlines += bytes.Count(f.source[offset(n.Pos()):offset(n.End())], []byte("\n"))
-		case *syntax.ArithmExp, *syntax.ProcSubst:
+		case *syntax.ArithmExp:
 			newlines += f.rawNewlines(n)
 			return false
 		}
@@ -76,6 +86,13 @@ func (f *finder) wordNewlines(node syntax.Node) int {
 	})
 
 	return newlines
+}
+
+func (f *finder) substitutionNewlines(n syntax.Node, stmts []*syntax.Stmt) int {
+	if f.isPrinted(n) {
+		return f.print(n, stmts).newlines
+	}
+	return f.rawNewlines(n)
 }
 
 func (f *finder) rawNewlines(n syntax.Node) int {
@@ -133,44 +150,91 @@ func (p *printer) flushHeredocs() {
 		p.line++
 	}
 	p.deferred = nil
+	p.wasHeredoc = true
+	p.afterBodies = true
 }
 
-func (p *printer) list(stmts []*syntax.Stmt) {
-	if len(stmts) == 0 {
-		return
-	}
-	if len(stmts) == 1 {
-		p.stmt(stmts[0])
-		return
-	}
+// A list is a left-heavy tree of connections in bash: ((a; b); c). Returns the
+// last line of the complete command (i.e., what bash reads before executing
+// it) each statement is part of.
+func (p *printer) list(stmts []*syntax.Stmt) []int {
+	ends := make([]int, len(stmts))
+	starts := make([]int, len(stmts))
+	last := len(stmts) - 1
 
-	p.connection++
+	p.connection += max(last, 0)
 	for i, stmt := range stmts {
-		if i > 0 {
-			newline := !stmts[i-1].Semicolon.IsValid()
-			hadHeredocs := len(p.deferred) > 0
-
-			p.flushHeredocs()
-			if p.functionDef > 0 {
-				// The connector itself is a newline in substitutions, then
-				// a newline is added inside function definitions
-				if newline && !hadHeredocs {
-					p.line++
-				}
-				p.line++
-			} else if newline {
-				p.line++
-			}
-		}
+		starts[i] = p.line
 		p.stmt(stmt)
 		if i > 0 {
-			p.flushHeredocs()
+			p.endConnection()
 		}
+		ends[i] = p.line
+		if i < last {
+			hadHeredocs := len(p.deferred) > 0 || p.afterBodies
+			line := p.connector(stmt)
+			if hadHeredocs {
+				ends[i] = line - 1
+			}
+		} else {
+			p.flushHeredocs()
+			ends[i] = p.line
+			if p.afterBodies {
+				ends[i]--
+			}
+		}
+	}
+	for i := last - 1; i >= 0; i-- {
+		if starts[i+1] == ends[i] {
+			ends[i] = ends[i+1]
+		}
+	}
+
+	return ends
+}
+
+// Print what's between two statements of a list, see cm_connection in
+// make_command_string_internal(). Returns the line after the here-documents.
+func (p *printer) connector(stmt *syntax.Stmt) int {
+	if stmt.Background {
+		p.flushHeredocs()
+		return p.line
+	}
+
+	newline := !stmt.Semicolon.IsValid()
+	printed := false
+
+	if len(p.deferred) > 0 {
+		p.flushHeredocs()
+	} else if p.wasHeredoc {
+		p.wasHeredoc = false
+	} else {
+		printed = newline
+	}
+	line := p.line
+
+	if printed {
+		p.line++
+	}
+	// Always a newline inside function definitions, even if there is one
+	if p.functionDef > 0 || (newline && !printed) {
+		p.line++
+	}
+
+	return line
+}
+
+// Before bash 5.3, the here-documents of nested connections aren't left to the
+// outer one
+func (p *printer) endConnection() {
+	if p.connection == 1 || p.version < 503 {
+		p.flushHeredocs()
 	}
 	p.connection--
 }
 
 func (p *printer) stmt(stmt *syntax.Stmt) {
+	p.afterBodies = false
 	if isTraced(stmt) {
 		p.printedLine[stmt] = p.line
 	}
@@ -183,7 +247,16 @@ func (p *printer) stmt(stmt *syntax.Stmt) {
 		p.command(stmt.Cmd)
 	}
 
-	for _, r := range stmt.Redirs {
+	p.redirects(stmt.Redirs)
+}
+
+func (p *printer) redirects(redirects []*syntax.Redirect) {
+	if len(redirects) == 0 {
+		return
+	}
+	p.wasHeredoc = false
+	p.afterBodies = false
+	for _, r := range redirects {
 		p.line += p.wordNewlines(r.Word)
 		if isHeredoc(r) {
 			p.deferred = append(p.deferred, r)
@@ -202,8 +275,7 @@ func (p *printer) command(cmd syntax.Command) {
 		p.stmt(cmd.X)
 		p.flushHeredocs()
 		p.stmt(cmd.Y)
-		p.connection--
-		p.flushHeredocs()
+		p.endConnection()
 	case *syntax.Block:
 		if p.functionDef > 0 {
 			p.line++
@@ -212,22 +284,31 @@ func (p *printer) command(cmd syntax.Command) {
 		if p.functionDef > 0 {
 			p.line++
 		}
+		if p.version >= 503 {
+			p.wasHeredoc = false
+		}
+		p.afterBodies = false
 	case *syntax.Subshell:
 		p.list(cmd.Stmts)
+		p.printedCompound[cmd] = p.line
+		if p.version >= 503 {
+			p.wasHeredoc = false
+		}
+		p.afterBodies = false
 	case *syntax.ForClause:
 		if _, ok := cmd.Loop.(*syntax.WordIter); ok {
 			p.line += p.wordNewlines(cmd.Loop)
 		}
 		p.line += 2 // ";\ndo\n"
 		p.list(cmd.Do)
-		p.flushHeredocs()
 		p.line++ // "\ndone"
+		p.afterBodies = false
 	case *syntax.WhileClause:
 		p.list(cmd.Cond)
-		p.line++ // " do\n"
+		p.endCondition()
 		p.list(cmd.Do)
-		p.flushHeredocs()
 		p.line++ // "\ndone"
+		p.afterBodies = false
 	case *syntax.IfClause:
 		for clause := cmd; clause != nil; clause = clause.Else {
 			if clause != cmd {
@@ -236,16 +317,16 @@ func (p *printer) command(cmd syntax.Command) {
 			if clause.ThenPos.IsValid() {
 				// An elif is printed as "else" + a nested if
 				p.list(clause.Cond)
-				p.line++ // " then\n"
+				p.endCondition()
 			}
 			p.list(clause.Then)
-			p.flushHeredocs()
 		}
 		for clause := cmd; clause != nil; clause = clause.Else {
 			if clause.ThenPos.IsValid() {
 				p.line++ // "\nfi"
 			}
 		}
+		p.afterBodies = false
 	case *syntax.CaseClause:
 		p.line += p.wordNewlines(cmd.Word)
 		for i, item := range cmd.Items {
@@ -255,21 +336,30 @@ func (p *printer) command(cmd syntax.Command) {
 			}
 			p.line++ // "pattern)\n"
 			p.list(item.Stmts)
-			p.flushHeredocs()
 			p.line++ // "\n;;"
 		}
 		p.line++ // "\nesac"
+		p.afterBodies = false
 	case *syntax.FuncDecl:
-		p.line += 2 // "function name () \n{ \n"
+		p.line++ // "function name () \n"
+		p.printedCompound[cmd] = p.line
+		p.line++ // "{ \n"
 		p.functionDef++
-		if block, ok := cmd.Body.Cmd.(*syntax.Block); ok {
+		block, isBlock := cmd.Body.Cmd.(*syntax.Block)
+		if isBlock {
 			p.list(block.Stmts)
 		} else {
-			p.command(cmd.Body.Cmd)
+			p.stmt(cmd.Body)
+			p.flushHeredocs()
 		}
-		p.flushHeredocs()
 		p.functionDef--
 		p.line++ // "\n}"
+		if isBlock && len(cmd.Body.Redirs) > 0 {
+			p.redirects(cmd.Body.Redirs)
+		} else {
+			p.wasHeredoc = false
+			p.afterBodies = false
+		}
 	case *syntax.TimeClause:
 		if cmd.Stmt != nil {
 			p.stmt(cmd.Stmt)
@@ -278,5 +368,13 @@ func (p *printer) command(cmd syntax.Command) {
 		p.stmt(cmd.Stmt)
 	default:
 		p.line += p.wordNewlines(cmd)
+	}
+}
+
+// " then\n" or " do\n"
+func (p *printer) endCondition() {
+	p.line++
+	if p.version >= 503 {
+		p.wasHeredoc = false
 	}
 }

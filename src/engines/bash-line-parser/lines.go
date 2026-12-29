@@ -58,7 +58,6 @@ type context struct {
 	executing    int // bash's line number while executing this, if known
 	topLevelEnd  int // Last line of the top-level command this is part of
 	inHeredoc    bool
-	inBackquote  bool
 	substitution *substitution
 }
 
@@ -71,8 +70,10 @@ type finder struct {
 
 	// bash >= 5.2: Offset of commands in the regenerated text of their $(...)
 	printedLine map[syntax.Node]int
-	// bash >= 5.2: Number of newlines in the regenerated text of a $(...)
-	printedNewlines map[*syntax.CmdSubst]int
+	// The same for the lines bash records for function bodies and ( ... )
+	printedCompound map[syntax.Command]int
+	// bash >= 5.2: The regenerated text of substitutions
+	printed map[syntax.Node]printedText
 
 	lines map[int]bool
 }
@@ -114,7 +115,8 @@ func newFinder(source []byte, version int) *finder {
 		version:         version,
 		lineStarts:      []int{0},
 		printedLine:     map[syntax.Node]int{},
-		printedNewlines: map[*syntax.CmdSubst]int{},
+		printedCompound: map[syntax.Command]int{},
+		printed:         map[syntax.Node]printedText{},
 		lines:           map[int]bool{},
 	}
 	for i, c := range source {
@@ -148,15 +150,7 @@ func (f *finder) find(stmts []*syntax.Stmt) []int {
 	f.findHeredocs(stmts)
 	f.findContinuations(stmts)
 
-	// Bash reads complete commands up to a newline before executing them,
-	// so "a; b" on one line are read together
-	ends := make([]int, len(stmts))
-	for i := len(stmts) - 1; i >= 0; i-- {
-		ends[i] = f.lineAt(f.stmtEnd(stmts[i]))
-		if i+1 < len(stmts) && f.line(stmts[i+1].Pos()) == f.line(stmts[i].End()) {
-			ends[i] = max(ends[i], ends[i+1])
-		}
-	}
+	ends := f.completeCommandEnds(stmts)
 	for i, stmt := range stmts {
 		f.visitStmt(stmt, context{topLevelEnd: ends[i]})
 	}
@@ -168,6 +162,21 @@ func (f *finder) find(stmts []*syntax.Stmt) []int {
 	slices.Sort(out)
 
 	return out
+}
+
+// The last line of the complete command each statement is part of. Bash reads
+// these up to a newline before executing them, so "a; b" on one line are read
+// together.
+func (f *finder) completeCommandEnds(stmts []*syntax.Stmt) []int {
+	ends := make([]int, len(stmts))
+	for i := len(stmts) - 1; i >= 0; i-- {
+		ends[i] = f.lineAt(f.stmtEnd(stmts[i]))
+		if i+1 < len(stmts) && f.line(stmts[i+1].Pos()) == f.line(stmts[i].End()) {
+			ends[i] = max(ends[i], ends[i+1])
+		}
+	}
+
+	return ends
 }
 
 // The first line from an offset which isn't blank or a comment
@@ -472,7 +481,7 @@ func (f *finder) arithmForLine(cmd *syntax.ForClause) int {
 				return false
 			}
 		case *syntax.ProcSubst:
-			return false
+			return f.isPrinted(n)
 		}
 		return true
 	})
@@ -505,10 +514,17 @@ func (f *finder) reportedLine(stmt *syntax.Stmt, ctx context) int {
 		}
 	}
 
-	// The substitution text is parsed at execution time, starting at the
-	// line of the containing command
-	offset := max(own-s.line, 0)
-	return s.base + max(offset-f.continuationsBetween(s.offset, f.lineStart(own)), 0)
+	return f.executedLine(own, s)
+}
+
+// The line in a substitution whose text is used as it is in the source. It is
+// parsed at execution time, starting at the line of the containing command.
+func (f *finder) executedLine(line int, s *substitution) int {
+	if s == nil {
+		return line
+	}
+	offset := max(line-s.line, 0)
+	return s.base + max(offset-f.continuationsBetween(s.offset, f.lineStart(line)), 0)
 }
 
 func (f *finder) visitStmts(stmts []*syntax.Stmt, ctx context) {
@@ -529,7 +545,20 @@ func (f *finder) visitStmt(stmt *syntax.Stmt, ctx context) {
 
 		f.lines[line] = true
 		ctx.enclosing = line
-		redirectLine = line
+		// Those of other commands are expanded before it sets the line number
+		if isSimple(stmt.Cmd) {
+			redirectLine = line
+		}
+	}
+
+	if subshell, ok := stmt.Cmd.(*syntax.Subshell); ok {
+		// Bash sets the line number to the one of the ) for these
+		if s := ctx.substitution; s != nil && s.printed {
+			ctx.executing = s.base + f.printedCompound[subshell]
+		} else {
+			ctx.executing = f.executedLine(f.endLine(subshell), ctx.substitution)
+		}
+		redirectLine = ctx.executing
 	}
 
 	f.visitCommand(stmt.Cmd, ctx)
@@ -584,10 +613,13 @@ func (f *finder) visitCommand(cmd syntax.Command, ctx context) {
 	case *syntax.FuncDecl:
 		// The line bash records for the body: where a { ... } starts, but
 		// where a ( ... ) ends
-		if _, ok := cmd.Body.Cmd.(*syntax.Subshell); ok {
-			ctx.executing = f.endLine(cmd.Body.Cmd)
+		if s := ctx.substitution; s != nil && s.printed {
+			// Always printed with { ... }
+			ctx.executing = s.base + f.printedCompound[cmd]
+		} else if _, ok := cmd.Body.Cmd.(*syntax.Subshell); ok {
+			ctx.executing = f.executedLine(f.endLine(cmd.Body.Cmd), ctx.substitution)
 		} else {
-			ctx.executing = f.line(cmd.Body.Pos())
+			ctx.executing = f.executedLine(f.line(cmd.Body.Pos()), ctx.substitution)
 		}
 		f.visitStmt(cmd.Body, ctx)
 	case *syntax.TimeClause:
@@ -607,29 +639,42 @@ func (f *finder) visitWords(node syntax.Node, ctx context) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		switch n := n.(type) {
 		case *syntax.CmdSubst:
-			inner := ctx
-			inner.substitution = &substitution{
-				printed: f.isPrinted(n) && !ctx.inHeredoc && !ctx.inBackquote,
-				base:    ctx.enclosing,
-				line:    f.line(n.Pos()),
-				offset:  offset(n.Pos()),
-			}
-			inner.inBackquote = ctx.inBackquote || n.Backquotes
-			if inner.substitution.printed {
-				f.newlinesPrinted(n)
-			}
-			f.visitStmts(n.Stmts, inner)
+			f.visitSubstitution(n, n.Stmts, ctx)
 			return false
 		case *syntax.ProcSubst:
-			inner := ctx
-			inner.substitution = &substitution{
-				base:   ctx.enclosing,
-				line:   f.line(n.Pos()),
-				offset: offset(n.Pos()),
-			}
-			f.visitStmts(n.Stmts, inner)
+			f.visitSubstitution(n, n.Stmts, ctx)
 			return false
 		}
 		return true
 	})
+}
+
+func (f *finder) visitSubstitution(n syntax.Node, stmts []*syntax.Stmt, ctx context) {
+	s := &substitution{
+		// Here-documents and backquotes are used as written. But as they are
+		// parsed when executed, substitutions in them are printed again.
+		printed: f.isPrinted(n) && !ctx.inHeredoc,
+		base:    ctx.enclosing,
+		line:    f.line(n.Pos()),
+		offset:  offset(n.Pos()),
+	}
+	ctx.substitution = s
+	ctx.inHeredoc = false
+	// It's parsed and executed like a script of its own
+	ctx.executing = 0
+
+	var ends []int
+	if s.printed {
+		for _, end := range f.print(n, stmts).ends {
+			ends = append(ends, s.base+end)
+		}
+	} else {
+		for _, end := range f.completeCommandEnds(stmts) {
+			ends = append(ends, f.executedLine(end, s))
+		}
+	}
+	for i, stmt := range stmts {
+		ctx.topLevelEnd = ends[i]
+		f.visitStmt(stmt, ctx)
+	}
 }

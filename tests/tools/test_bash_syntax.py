@@ -144,6 +144,18 @@ class bash_syntax_substitutions(BashSyntaxBase):
         self.checkScript("substitutions.sh")
 
 
+class bash_syntax_regenerated_substitutions(BashSyntaxBase):
+    def runTest(self):
+        self.checkScript("regenerated-substitutions.sh")
+
+
+class bash_syntax_heredoc_conditions(BashSyntaxBase):
+    def runTest(self):
+        if self.bashVersion() == (5, 2):
+            self.skipTest("bash 5.2 can't execute here-documents in these conditions")
+        self.checkScript("heredoc-conditions.sh")
+
+
 class bash_syntax_corner_cases(BashSyntaxBase):
     def runTest(self):
         self.checkScript("corner-cases.sh")
