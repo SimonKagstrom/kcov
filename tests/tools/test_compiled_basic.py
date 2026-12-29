@@ -79,10 +79,6 @@ class shared_library_accumulate(libkcov.TestCase):
 
 
 class replace_src_path(libkcov.TestCase):
-    @unittest.skipIf(
-        sys.platform.startswith("darwin"),
-        "Not for OSX (does not work with the mach-engine for now)",
-    )
     def runTest(self):
         replaced = os.path.realpath(self.outdir) + "/replaced"
         shutil.copytree(self.sources + "/tests/subdir", replaced)
