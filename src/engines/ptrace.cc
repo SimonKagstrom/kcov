@@ -271,7 +271,19 @@ public:
 				kcov_debug(ENGINE_MSG, "PT BP at 0x%llx:%d for %d\n", (unsigned long long) out.addr, out.data,
 						m_activeChild);
 
-				bool insnFound = m_instructionMap.find(out.addr) != m_instructionMap.end();
+				// A SIGSTOP is never one of our breakpoints. A newly traced child (fork,
+				// vfork, clone) first stops with SIGSTOP right after the system call, so
+				// the "PC" above is the last byte of that syscall instruction. If another
+				// process has a breakpoint at that address, treating this as a hit would
+				// rewind the child into the middle of the instruction and write the other
+				// process's original byte over its code. Report no address instead: the
+				// stop still goes through clearBreakpoint(), which finds nothing and keeps
+				// its pause for the solib thread, but no line is counted and nothing is
+				// written to the child.
+				if (sig == SIGSTOP)
+					out.addr = 0;
+
+				bool insnFound = out.addr != 0 && m_instructionMap.find(out.addr) != m_instructionMap.end();
 
 				// Single-step if we have this BP
 				if (insnFound)
