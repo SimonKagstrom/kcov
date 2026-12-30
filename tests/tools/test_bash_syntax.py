@@ -148,6 +148,8 @@ class bash_syntax_substitutions(BashSyntaxBase):
 
 class bash_syntax_regenerated_substitutions(BashSyntaxBase):
     def runTest(self):
+        if self.bashVersion() < (5, 1):
+            self.skipTest("some lines are known to be wrong before bash 5.1")
         self.checkScript("regenerated-substitutions.sh")
 
 
@@ -165,6 +167,8 @@ class bash_syntax_redirections_and_parentheses(BashSyntaxBase):
 
 class bash_syntax_multi_line_words(BashSyntaxBase):
     def runTest(self):
+        if self.bashVersion() < (5, 1):
+            self.skipTest("some lines are known to be wrong before bash 5.1")
         self.checkScript("multi-line-words.sh")
 
 
