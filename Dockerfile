@@ -14,6 +14,7 @@ RUN set -eux; \
         build-base \
         cmake \
         git \
+        go \
         curl-dev \
         curl-static \
         libdw \
@@ -30,7 +31,9 @@ RUN set -eux; \
         binutils-dev \
         build-essential \
         cmake \
+        ca-certificates \
         git \
+        golang-go \
         libcurl4-openssl-dev \
         libdw-dev \
         # Alpine: bundled in binutils-dev
@@ -131,7 +134,7 @@ LABEL org.label-schema.vendor="Kcov" \
     org.opencontainers.image.documentation="https://github.com/SimonKagstrom/kcov#readme" \
     org.opencontainers.image.source="https://github.com/SimonKagstrom/kcov" \
     org.opencontainers.image.vendor="Kcov" \
-    org.opencontainers.image.licenses="GPL-2.0-only AND MIT AND (GPL-2.0-only OR MIT)" \
+    org.opencontainers.image.licenses="GPL-2.0-only AND MIT AND BSD-3-Clause AND (GPL-2.0-only OR MIT)" \
     org.opencontainers.image.created=${BUILD_DATE} \
     org.opencontainers.image.version=${RELEASE_VERSION} \
     org.opencontainers.image.revision=${VCS_REF}

@@ -599,6 +599,7 @@ public:
 		setKey("bash-handle-sh-invocation", 0);
 		setKey("bash-tracefd-cloexec", 0);
 		setKey("bash-use-basic-parser", 0);
+		setKey("bash-use-legacy-parser", 0);
 		setKey("bash-use-ps4", 1);
 		setKey("bash-parse-file-dir", StrVecMap_t());
 		setKey("bash-parse-binary-dir", 1);
@@ -654,6 +655,7 @@ public:
 	{
 		if (key == "low-limit" || key == "high-limit"
 				|| key == "bash-use-basic-parser"
+				|| key == "bash-use-legacy-parser"
 				|| key == "cobertura-full-paths"
 				|| key == "codecov-full-paths")
 		{
@@ -670,6 +672,8 @@ public:
 		else if (key == "system-mode-read-results-file")
 			setKey(key, stoul(std::string(value)));
 		else if (key == "bash-use-basic-parser")
+			setKey(key, stoul(std::string(value)));
+		else if (key == "bash-use-legacy-parser")
 			setKey(key, stoul(std::string(value)));
 		else if (key == "lldb-use-raw-breakpoint-writes")
 			setKey(key, stoul(std::string(value)));
@@ -692,6 +696,7 @@ public:
 	const char *getConfigurableValues()
 	{
 		return "                           bash-use-basic-parser=1    Enable simple bash parser\n"
+				"                           bash-use-legacy-parser=1   Use the old line-based bash parser\n"
 				"                           command-name=STR           Name of executed command\n"
 				"                           css-file=FILE              Filename of bcov.css file\n"
 				"                           high-limit=NUM             Percentage for high coverage\n"

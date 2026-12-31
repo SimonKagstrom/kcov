@@ -27,6 +27,7 @@
 #include <swap-endian.hh>
 
 #include "script-engine-base.hh"
+#include "bash-syntax-parser.hh"
 
 using namespace kcov;
 
@@ -48,7 +49,7 @@ class BashEngine : public ScriptEngineBase
 public:
 	BashEngine() :
 			ScriptEngineBase(), m_child(0), m_stderr(NULL), m_stdout(NULL), m_bashSupportsXtraceFd(false),
-			m_inputType(INPUT_NORMAL)
+			m_bashVersion(0), m_inputType(INPUT_NORMAL)
 	{
 	}
 
@@ -87,6 +88,7 @@ public:
 			return false;
 		}
 
+		m_bashVersion = getBashVersion();
 		m_bashSupportsXtraceFd = bashCanHandleXtraceFd();
 
 		std::string helperPath = IOutputHandler::getInstance().getBaseDirectory() + "bash-helper.sh";
@@ -128,6 +130,14 @@ public:
 		helperDebugTrapPath = get_environment_path(helperDebugTrapPath, "$`\\");
 		redirectorPath = get_environment_path(redirectorPath, " :");
 		cloexecPath = get_environment_path(cloexecPath, " :");
+
+		// Without the parser helper, the line-based parser is used
+		if (!conf.keyAsInt("bash-use-basic-parser") && !conf.keyAsInt("bash-use-legacy-parser"))
+		{
+			// Assume a recent bash if the version couldn't be determined
+			m_syntaxParser.install(IOutputHandler::getInstance().getBaseDirectory(),
+					m_bashVersion ? m_bashVersion : 502, !conf.keyAsInt("bash-use-ps4"));
+		}
 
 		m_listener = &listener;
 
@@ -524,12 +534,33 @@ private:
 		free(curLine);
 	}
 
-	bool bashCanHandleXtraceFd()
+	// The bash version as major * 100 + minor, or 0 if unknown
+	unsigned int getBashVersion()
 	{
 		FILE *fp;
-		bool out = false;
+		unsigned int out = 0;
 		IConfiguration &conf = IConfiguration::getInstance();
 		std::string cmd = conf.keyAsString("bash-command") + " -c 'echo \"$BASH_VERSION\"'";
+
+		fp = popen(cmd.c_str(), "r");
+		if (!fp)
+			return 0;
+
+		int major = 0;
+		int minor = 0;
+
+		// Read the first line
+		if (fscanf(fp, "%d.%d", &major, &minor) == 2 && major > 0 && minor >= 0)
+			out = major * 100 + minor;
+
+		pclose(fp);
+
+		return out;
+	}
+
+	bool bashCanHandleXtraceFd()
+	{
+		IConfiguration &conf = IConfiguration::getInstance();
 
 		/* Has input via stderr been forced regardless of bash version?
 		 * Basically for testing only
@@ -537,23 +568,8 @@ private:
 		if (conf.keyAsInt("bash-force-stderr-input"))
 			return false;
 
-		fp = popen(cmd.c_str(), "r");
-		if (!fp)
-			return false;
-
-		int major = 0;
-		int minor = 0;
-
-		// Read the first line
-		if (fscanf(fp, "%d.%d", &major, &minor) != EOF) {
-			// Bash 4.2 and above supports BASH_XTRACEFD
-			if (major > 4 || (major == 4 && minor >= 2))
-				out = true;
-		}
-
-		pclose(fp);
-
-		return out;
+		// Bash 4.2 and above supports BASH_XTRACEFD
+		return m_bashVersion >= 402;
 	}
 
 	enum InputType getInputType(const std::string &str)
@@ -607,8 +623,37 @@ private:
 
 		if (conf.keyAsInt("bash-use-basic-parser"))
 			parseFileBasic(filename, lines, crc);
-		else
+		else if (!m_syntaxParser.isAvailable() || !parseFileSyntax(filename, lines, crc))
 			parseFileFull(filename, lines, crc);
+	}
+
+	// Use the mvdan/sh based parser
+	bool parseFileSyntax(const std::string &filename, const std::vector<std::string> &lines, uint32_t crc)
+	{
+		std::vector<unsigned int> codeLines;
+		BashSyntaxParser::SyntaxError syntaxError;
+
+		if (!m_syntaxParser.findCodeLines(lines, codeLines, syntaxError))
+		{
+			warning("Can't run the bash parser helper, using the legacy parser");
+
+			return false;
+		}
+
+		for (std::vector<unsigned int>::const_iterator it = codeLines.begin(); it != codeLines.end(); ++it)
+		{
+			kcov_debug(ENGINE_MSG, "bash_code_line %s:%u\n", filename.c_str(), *it);
+			fileLineFound(crc, filename, *it);
+		}
+
+		if (syntaxError.line != 0)
+		{
+			kcov_debug(ENGINE_MSG, "Can't parse %s from line %u, using the legacy parser for the rest: %s\n",
+					filename.c_str(), syntaxError.line, syntaxError.message.c_str());
+			parseFileFull(filename, lines, crc, syntaxError.line);
+		}
+
+		return true;
 	}
 
 	void parseFileBasic(const std::string &filename, const std::vector<std::string> &lines, uint32_t crc)
@@ -750,7 +795,8 @@ private:
 		return std::string::npos;
 	}
 
-	void parseFileFull(const std::string &filename, const std::vector<std::string> &lines, uint32_t crc)
+	void parseFileFull(const std::string &filename, const std::vector<std::string> &lines, uint32_t crc,
+			unsigned int firstLine = 1)
 	{
 		unsigned int lineNo = 0;
 		enum
@@ -988,7 +1034,8 @@ private:
 					continue;
 			}
 
-			fileLineFound(crc, filename, lineNo);
+			if (lineNo >= firstLine)
+				fileLineFound(crc, filename, lineNo);
 		}
 	}
 
@@ -996,7 +1043,9 @@ private:
 	FILE *m_stderr;
 	FILE *m_stdout;
 	bool m_bashSupportsXtraceFd;
+	unsigned int m_bashVersion;
 	enum InputType m_inputType;
+	BashSyntaxParser m_syntaxParser;
 };
 
 // This ugly stuff should be fixed
