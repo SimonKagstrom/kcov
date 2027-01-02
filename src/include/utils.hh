@@ -160,6 +160,17 @@ std::string trim_string(const std::string &strIn, const std::string &trimEndChar
 const std::string &get_real_path(const std::string &path);
 
 /**
+ * Remove "." and ".." entries and repeated slashes from a path. Unlike
+ * get_real_path, this also works if the file is missing, but it doesn't resolve
+ * symbolic links.
+ *
+ * @param path the path to normalize
+ *
+ * @return the normalized path
+ */
+std::string normalize_path(const std::string &path);
+
+/**
  * Get the path to use for a file in the environment of the traced program. The
  * program might change directory, so relative paths are resolved.
  *

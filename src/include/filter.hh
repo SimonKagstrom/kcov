@@ -48,6 +48,16 @@ namespace kcov
 		 */
 		virtual std::string mangleSourcePath(const std::string &path) = 0;
 
+		/**
+		 * Get the path the debug info has for a source file. Unlike the mangled
+		 * path, it's the same on machines without the source files.
+		 *
+		 * @param path a path returned by mangleSourcePath
+		 *
+		 * @return the (normalized) path in the debug info
+		 */
+		virtual std::string getDebugInfoPath(const std::string &path) = 0;
+
 		static IFilter &create();
 
 		static IFilter &createBasic();

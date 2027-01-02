@@ -1,6 +1,7 @@
 import ctypes
 import os
 import platform
+import shutil
 import signal
 import struct
 import subprocess
@@ -393,6 +394,52 @@ class collect_and_report_only(libkcov.TestCase):
         )
         dom = cobertura.parseFile(self.outbase + "/kcov/main-tests/cobertura.xml")
         assert cobertura.hitsPerLine(dom, "main.cc", 9) == 1
+
+
+class collect_without_sources(libkcov.TestCase):
+    """Issue #509: the sources are only needed for the report"""
+
+    def report(self, options=""):
+        rv, o = self.do(
+            f"{self.kcov} --report-only --skip-solibs {options} {self.outdir}/out {self.outdir}/main",
+            False,
+        )
+        assert rv == 0
+
+        return cobertura.parseFile(self.outdir + "/out/main/cobertura.xml")
+
+    # Cannot work with combined Engine / Parser
+    @unittest.skipIf(sys.platform.startswith("darwin"), "Not for OSX")
+    def runTest(self):
+        project = self.outdir + "/project"
+        moved = self.outdir + "/moved"
+
+        # The debug info has the path PROJECT/build/../src/main.c
+        os.makedirs(project + "/build")
+        os.makedirs(project + "/src")
+        shutil.copy(self.sources + "/tests/short-file.c", project + "/src/main.c")
+        subprocess.check_call(
+            ["gcc", "-g", "-o", "../../main", "../src/main.c"], cwd=project + "/build"
+        )
+
+        os.rename(project, moved)
+        noKcovRv, o = self.doCmd(self.outdir + "/main")
+        # --skip-solibs, as PIEs are missing in the output of --report-only without it
+        rv, o = self.do(
+            f"{self.kcov} --collect-only --skip-solibs --include-path={project}/src/ "
+            f"{self.outdir}/out {self.outdir}/main",
+            False,
+        )
+        assert rv == noKcovRv
+
+        # With the sources somewhere else
+        dom = self.report(f"--replace-src-path={project}:{moved}")
+        assert cobertura.hitsPerLine(dom, "main.c", 1) >= 1
+
+        # ... and where they were compiled
+        os.rename(moved, project)
+        dom = self.report()
+        assert cobertura.hitsPerLine(dom, "main.c", 1) >= 1
 
 
 class setpgid_kill(libkcov.TestCase):

@@ -601,6 +601,32 @@ const std::string &get_real_path(const std::string &path)
 	return realPathCache[path];
 }
 
+std::string normalize_path(const std::string &path)
+{
+	const std::vector<std::string> entries = split_string(path, "/");
+	const std::string root = path[0] == '/' ? "/" : "";
+	std::vector<std::string> kept;
+
+	for (std::vector<std::string>::const_iterator it = entries.begin(); it != entries.end(); ++it)
+	{
+		if (*it == "" || *it == ".")
+			continue;
+
+		if (*it != "..")
+			kept.push_back(*it);
+		else if (!kept.empty() && kept.back() != "..")
+			kept.pop_back();
+		else if (root == "")
+			kept.push_back(*it);
+	}
+
+	std::string out = root;
+	for (std::vector<std::string>::const_iterator it = kept.begin(); it != kept.end(); ++it)
+		out += (it == kept.begin() ? "" : "/") + *it;
+
+	return out;
+}
+
 std::string get_environment_path(const std::string &path, const char *special)
 {
 	const std::string &realPath = get_real_path(path);

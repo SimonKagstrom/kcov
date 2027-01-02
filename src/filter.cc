@@ -41,6 +41,11 @@ public:
 		return path;
 	}
 
+	virtual std::string getDebugInfoPath(const std::string &path)
+	{
+		return path;
+	}
+
 protected:
 	class FileLineHandler
 	{
@@ -209,8 +214,18 @@ public:
 		std::string filename = get_real_path(path);
 		if (m_origRoot.length() > 0 && m_newRoot.length() > 0)
 			filename = get_real_path(regex_replace (filename,m_rootRegex,m_newRoot));
+		// The real path of a missing file is the path itself, so it can still have ".." etc
+		filename = normalize_path(filename);
 		m_mangled[path] = filename;
+		m_debugInfoPaths.insert(std::make_pair(filename, normalize_path(path)));
 		return filename;
+	}
+
+	std::string getDebugInfoPath(const std::string &path)
+	{
+		std::unordered_map<std::string, std::string>::const_iterator it = m_debugInfoPaths.find(path);
+
+		return it == m_debugInfoPaths.end() ? path : it->second;
 	}
 
 private:
@@ -280,11 +295,11 @@ private:
 		{
 			for (PathMap_t::iterator it = m_includePaths.begin();
 					it != m_includePaths.end(); ++it)
-				*it = get_real_path(*it);
+				*it = normalize_path(get_real_path(*it));
 
 			for (PathMap_t::iterator it = m_excludePaths.begin();
 					it != m_excludePaths.end(); ++it)
-				*it = get_real_path(*it);
+				*it = normalize_path(get_real_path(*it));
 		}
 
 		bool isSetup()
@@ -349,6 +364,7 @@ private:
 	std::string m_newRoot;
 	std::regex m_rootRegex;
 	std::unordered_map<std::string, std::string> m_mangled;
+	std::unordered_map<std::string, std::string> m_debugInfoPaths;
 };
 
 IFilter &IFilter::create()
