@@ -298,6 +298,9 @@ private:
 			 *
 			 * Binaries are protected by an ELF checksum, but e.g., bash scripts need
 			 * to be identified by the contents.
+			 *
+			 * For ELF, use the name in the debug info, since the source might have been
+			 * missing or somewhere else when the database was written.
 			 */
 			if (!m_hashFilename)
 			{
@@ -312,7 +315,7 @@ private:
 			}
 			else
 			{
-				hash = m_fileHash(file);
+				hash = m_fileHash(m_filter.getDebugInfoPath(file));
 			}
 
 			fp = new File(hash);
